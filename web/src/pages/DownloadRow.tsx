@@ -11,7 +11,7 @@
 import { memo, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ApiError, Icon, type IconName, mediaKindIcon, formatPercent, formatRate, formatSize, useIsCompact, ui, core } from '@antresol/addon-sdk'
-import { deleteTorrent, dismissTorrentNote, forceOrganizeTorrent, organizeTorrent, pauseTorrent, promoteTorrent, resumeTorrent } from '../api'
+import { deleteTorrent, dismissTorrentNote, forceOrganizeTorrent, keepListedTorrent, organizeTorrent, pauseTorrent, promoteTorrent, releaseTorrent, resumeTorrent } from '../api'
 import { type Torrent } from '../types'
 import { StalledNote } from '../StalledNote'
 import { tr, useT, type Key } from '../i18n'
@@ -141,6 +141,7 @@ function DownloadRowView({ t, onChanged }: RowProps) {
   const [problem, setProblem] = useState('')
   const [note, setNote] = useState('')
   const [confirm, setConfirm] = useState(false)
+  const [confirmRelease, setConfirmRelease] = useState(false)
   const [withFiles, setWithFiles] = useState(false)
   const name = t.title || t.name || tl('common.untitled')
   // some songs of an album («Выбрать треки…»): «Группа крови — 2 трека из 12»
@@ -221,6 +222,18 @@ function DownloadRowView({ t, onChanged }: RowProps) {
   const other = state === 'error' ? replacePath(t) : undefined
   if (other) actions.push({ key: 'other', icon: 'search', label: tl('item.download.other'), slot: true, run: () => navigate(other) })
   if (state === 'seeding') actions.push({ key: 'pause', icon: 'pause', label: tl('downloads.pauseSeeding'), run: () => void act('pause', () => pauseTorrent(t.infoHash)) })
+  // a finished torrent can stay in the list for good («Не отпускать»), or
+  // go now: its files stay in the library (the server's rules say when not)
+  const releasable = !direct && !stream && finished && t.status === 'seeding'
+  if (releasable) {
+    actions.push({
+      key: 'keepListed',
+      icon: t.keepListed ? 'restart' : 'lock',
+      label: t.keepListed ? tl('downloads.keepListedOff') : tl('downloads.keepListed'),
+      run: () => void act('keepListed', () => keepListedTorrent(t.infoHash, !t.keepListed)),
+    })
+    if (!t.keepListed) actions.push({ key: 'release', icon: 'send', label: tl('downloads.releaseNow'), run: () => setConfirmRelease(true) })
+  }
   const slot = actions.find((a) => a.slot)
   const primary = slot ? (
     <IconButton size="sm" icon={slot.icon} label={slot.label} tooltip={slot.tooltip} loading={busy === slot.key} disabled={!!busy} onClick={slot.run} />
@@ -267,6 +280,7 @@ function DownloadRowView({ t, onChanged }: RowProps) {
             {statusWord}
           </span>
           {stream && state !== 'seeding' && <Badge round>{tl('downloads.badge.stream')}</Badge>}
+          {releasable && t.keepListed && <Badge round>{tl('downloads.keepListed')}</Badge>}
           {direct && <Badge round>{tl('downloads.badge.direct')}</Badge>}
           {meta.map((x) => (
             <span key={x} className={styles.meta}>
@@ -359,6 +373,19 @@ function DownloadRowView({ t, onChanged }: RowProps) {
         </Menu>
         )}
       </div>
+      {confirmRelease && (
+        <Sheet
+          title={tl('downloads.releaseConfirm', { title: name })}
+          message={tl('downloads.releaseMessage')}
+          icon={<Icon name="send" size={34} strokeWidth={1.6} />}
+          busy={busy === 'release'}
+          onCancel={() => setConfirmRelease(false)}
+          actions={[
+            { label: tl('common.cancel'), kind: 'cancel', run: () => setConfirmRelease(false) },
+            { label: tl('downloads.release'), kind: 'primary', run: () => void act('release', () => releaseTorrent(t.infoHash)).then(() => setConfirmRelease(false)) },
+          ]}
+        />
+      )}
       {confirm && (
         <Sheet
           title={tl('downloads.deleteConfirm', { title: name })}

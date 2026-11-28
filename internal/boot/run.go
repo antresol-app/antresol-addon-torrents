@@ -194,6 +194,7 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 		followTMDB = tm
 	}
 	s.buildTracking(followTMDB, client)
+	acq.SetReleasePolicy(s.releasePolicy(coreadapt.Tracking{C: client}))
 	s.Migrate = s.buildMigrate(ctx, tm, client)
 	// the one finish callback: the admins' letter through the
 	// core, then the stale files of a renamed pinned re-upload
@@ -239,6 +240,30 @@ func (s *Services) buildTracking(tm follow.TMDB, client *addonkit.Client) {
 	s.kicks = newFollowKicks(track, func() time.Duration { return orDefault(s.KickRetryEvery, kickRetryEvery) }, s.log)
 	s.Follows.OnFollowed = s.kicks.Followed
 	s.Loops = append(s.Loops, s.Follows.Run, func(ctx context.Context) { s.kicks.Run(ctx) })
+}
+
+// releasePolicy is what «Отпускать торренты после загрузки» asks of the
+// rest of the addon: the saved setting, the active follows (none without
+// TMDB: there are no follows then) and the core's status of a tracked
+// series ("" for one it does not track).
+func (s *Services) releasePolicy(track coreadapt.Tracking) acquire.ReleasePolicy {
+	return acquire.ReleasePolicy{
+		Enabled: s.Settings.ReleaseAfterDownload,
+		Following: func(ctx context.Context, kind string, tmdbID int64) (bool, error) {
+			if s.Follows == nil {
+				return false, nil
+			}
+			_, active, err := s.Follows.Following(ctx, kind, tmdbID)
+			return active, err
+		},
+		SeriesStatus: func(ctx context.Context, tmdbID int64) (string, error) {
+			t, ok, err := track.TitleByTMDB(ctx, "series", tmdbID)
+			if err != nil || !ok {
+				return "", err
+			}
+			return t.Status, nil
+		},
+	}
 }
 
 // TrackingHooks are the parts of the tracking hooks (trackinghooks.Register: main, after

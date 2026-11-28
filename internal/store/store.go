@@ -8,7 +8,8 @@
 // pinned_releases.pinned_by_uid, torrents.added_by_uid,
 // acquisitions.added_by_uid), 0016 where a source came from
 // (sources.origin, sources.synced_at), 0017 when a source last answered
-// the tracking scan of a title (torrent_scan_answers).
+// the tracking scan of a title (torrent_scan_answers), 0018 «Не отпускать»
+// (torrents.keep_listed).
 package store
 
 import (

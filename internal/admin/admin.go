@@ -29,6 +29,11 @@ type Acquire interface {
 	ForceOrganize(ctx context.Context, ih string) error
 	DismissAutoNote(ctx context.Context, ih string) error
 	Remove(ctx context.Context, ih string, deleteData bool) error
+	// «Не отпускать», «Отпустить сейчас» and the count of torrents the
+	// release would take (release.go of acquire).
+	SetKeepListed(ctx context.Context, ih string, on bool) error
+	ReleaseNow(ctx context.Context, ih string) error
+	Releasable(ctx context.Context) (acquire.Releasable, error)
 	Promote(ctx context.Context, ih string, force bool) (string, error)
 	TorrentStatus(ih string, file int) (acquire.StreamStatus, error)
 	Connectivity() (torrent.Connectivity, bool)
@@ -109,6 +114,7 @@ func Routes(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/admin/torrents", dl.list)
 	mux.HandleFunc("POST /api/admin/torrents/{ih}/{action}", dl.action)
 	mux.HandleFunc("DELETE /api/admin/torrents/{ih}", dl.remove)
+	mux.HandleFunc("PUT /api/admin/torrents/{ih}/keep-listed", dl.keepListed)
 	mux.HandleFunc("GET /api/admin/torrents/{ih}/status", dl.status)
 	mux.HandleFunc("GET /api/admin/engine", dl.engine)
 	src := &sources{d}
@@ -124,6 +130,8 @@ func Routes(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/admin/settings", st.get)
 	mux.HandleFunc("PUT /api/admin/settings", st.put)
 	mux.HandleFunc("PUT /api/admin/settings/no-seeding", st.putNoSeeding)
+	mux.HandleFunc("GET /api/admin/settings/release-after-download", st.getRelease)
+	mux.HandleFunc("PUT /api/admin/settings/release-after-download", st.putRelease)
 	mux.HandleFunc("PUT /api/admin/settings/flaresolverr", st.putFlareSolverr)
 	if d.AcquireFiles != nil {
 		mux.Handle("POST /api/admin/acquire/files", d.AcquireFiles)

@@ -8,6 +8,7 @@ import type {
   AcquireRequest,
   AcquireResult,
   AdminSettings,
+  ReleaseSetting,
   Candidate,
   CatalogEntry,
   DiscoverKind,
@@ -70,6 +71,10 @@ export const forceOrganizeTorrent = (infoHash: string) => api.post<void>(`admin/
 /** Keeps a «Смотреть сейчас» download on the server; status is waiting_space on a full disk. */
 export const promoteTorrent = (infoHash: string, force = false) =>
   api.post<PromoteResult>(`admin/torrents/${ih(infoHash)}/promote`, force ? { force } : undefined)
+/** «Не отпускать»: the torrent stays in the list when it finishes. */
+export const keepListedTorrent = (infoHash: string, on: boolean) => api.put<void>(`admin/torrents/${ih(infoHash)}/keep-listed`, { on })
+/** «Отпустить сейчас»: out of the list, its files stay in the library; refused (400) with the reason. */
+export const releaseTorrent = (infoHash: string) => api.post<void>(`admin/torrents/${ih(infoHash)}/release`)
 export const deleteTorrent = (infoHash: string, deleteData: boolean) =>
   api.del<void>(`admin/torrents/${ih(infoHash)}${q({ data: deleteData ? '1' : '0' })}`)
 export const getEngine = (signal?: AbortSignal) => api.get<EngineStatus>('admin/engine', signal)
@@ -101,6 +106,9 @@ export const saveSettings = (s: AdminSettings) => {
 }
 /** «Не раздавать»: applied by the server at once; refused (409) while forced by the server. */
 export const saveNoSeeding = (on: boolean) => api.put<void>('admin/settings/no-seeding', { on })
+/** «Отпускать торренты после загрузки» and how many torrents (and bytes) turning it on would release now. */
+export const getReleaseSetting = (signal?: AbortSignal) => api.get<ReleaseSetting>('admin/settings/release-after-download', signal)
+export const saveReleaseSetting = (on: boolean) => api.put<void>('admin/settings/release-after-download', { on })
 /** FlareSolverr's address: saved only once it answers as FlareSolverr (422 with the reason otherwise); "" clears it. */
 export const saveFlareSolverr = (url: string) => api.put<{ url: string; version?: string }>('admin/settings/flaresolverr', { url })
 

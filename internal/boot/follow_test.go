@@ -289,3 +289,48 @@ func TestPinnedReplace_HoldsChanged(t *testing.T) {
 		t.Fatalf("HoldsChanged %d times", n.Load())
 	}
 }
+
+// TestBuild_ReleasePolicy: the release rules read the saved setting (off
+// until saved), the follows, and the core's status of a tracked series.
+func TestBuild_ReleasePolicy(t *testing.T) {
+	ctx := context.Background()
+	b, c := realBoot(t, "")
+	s, err := Build(ctx, b, c, (&trackCore{}).client(t), addonkit.Info{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Acq.Close()
+	p := s.releasePolicy(coreadapt.Tracking{C: s.Client})
+	if on, err := p.Enabled(ctx); err != nil || on {
+		t.Fatalf("enabled %v %v before it was saved", on, err)
+	}
+	if err := s.Settings.SaveReleaseAfterDownload(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := p.Enabled(ctx); err != nil || !on {
+		t.Fatalf("enabled %v %v after it was saved", on, err)
+	}
+	// the core's golden: series 126308 is tracked and ended
+	if st, err := p.SeriesStatus(ctx, 126308); err != nil || st != "ended" {
+		t.Fatalf("status %q %v", st, err)
+	}
+	if on, err := p.Following(ctx, "series", 126308); err != nil || on {
+		t.Fatalf("following %v %v with no follow", on, err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO follows (kind, tmdb_id, title, created_at) VALUES ('series', 126308, 'Сёгун', '2026-11-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := p.Following(ctx, "series", 126308); err != nil || !on {
+		t.Fatalf("following %v %v with a follow", on, err)
+	}
+	// without TMDB there are no follows
+	b2, c2 := realBoot(t, "")
+	s2, err := Build(ctx, b2, c2, goldenClient(t), addonkit.Info{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Acq.Close()
+	if on, err := s2.releasePolicy(coreadapt.Tracking{C: s2.Client}).Following(ctx, "series", 126308); err != nil || on {
+		t.Fatalf("following %v %v without follows", on, err)
+	}
+}

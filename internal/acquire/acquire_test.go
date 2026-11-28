@@ -93,6 +93,7 @@ type fakeEngine struct {
 	shrunk      [][]int                         // RemoveFiles calls
 	mayEmpty    map[string]bool                 // RemoveFiles: what the caller let empty, by path
 	waitInfo    func(ctx context.Context) error // WaitInfo of every handle (nil: the info is there)
+	keepListed  map[string]bool                 // SetKeepListed: «Не отпускать» by infohash
 }
 
 func (e *fakeEngine) FetchInfo(ctx context.Context, magnet string) ([]byte, error) {
@@ -213,6 +214,21 @@ func (e *fakeEngine) RemoveIfMode(ctx context.Context, ih, mode string, deleteDa
 		return torrent.ErrModeChanged
 	}
 	return e.Remove(ctx, ih, deleteData)
+}
+func (e *fakeEngine) SetKeepListed(_ context.Context, ih string, on bool) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s, ok := e.st[ih]
+	if !ok {
+		return torrent.ErrNotFound
+	}
+	if e.keepListed == nil {
+		e.keepListed = map[string]bool{}
+	}
+	e.keepListed[ih] = on
+	s.KeepListed = on
+	e.st[ih] = s
+	return nil
 }
 func (e *fakeEngine) HoldForSpace(_ context.Context, ih string) error {
 	e.mu.Lock()

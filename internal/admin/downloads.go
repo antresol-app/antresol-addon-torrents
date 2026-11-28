@@ -60,7 +60,7 @@ func (d *downloads) markWatched(ctx context.Context, uid int64, vs []acquire.Tor
 	}
 }
 
-// POST /api/admin/torrents/{ih}/{pause|resume|organize|organize-force|dismiss-note|promote}
+// POST /api/admin/torrents/{ih}/{pause|resume|organize|organize-force|dismiss-note|promote|release}
 func (d *downloads) action(w http.ResponseWriter, r *http.Request) {
 	ih := r.PathValue("ih")
 	var f func(context.Context, string) error
@@ -75,6 +75,8 @@ func (d *downloads) action(w http.ResponseWriter, r *http.Request) {
 		f = d.Acquire.ForceOrganize
 	case "dismiss-note":
 		f = d.Acquire.DismissAutoNote
+	case "release": // «Отпустить сейчас»
+		f = d.Acquire.ReleaseNow
 	case "promote":
 		d.promote(w, r, ih)
 		return
@@ -103,6 +105,26 @@ func (d *downloads) promote(w http.ResponseWriter, r *http.Request, ih string) {
 		return
 	}
 	addonkit.WriteJSON(w, http.StatusOK, map[string]string{"status": st})
+}
+
+// PUT /api/admin/torrents/{ih}/keep-listed {"on": bool} → 204: «Не
+// отпускать» of the torrent.
+func (d *downloads) keepListed(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		On *bool `json:"on"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	if in.On == nil {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
+		return
+	}
+	if err := d.Acquire.SetKeepListed(r.Context(), r.PathValue("ih"), *in.On); err != nil {
+		httpx.AcquireErr(w, r, "admin", "keep listed", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // DELETE /api/admin/torrents/{ih}?data=1 deletes the data too (the old

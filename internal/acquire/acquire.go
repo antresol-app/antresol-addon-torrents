@@ -252,6 +252,9 @@ type Service struct {
 	auto autoState
 	// voSearch: the last «Найти озвучку…» search of each title (voiceovers.go)
 	voSearch voSearches
+	// releasePolicy and rel: «Отпускать торренты после загрузки» (release.go)
+	releasePolicy atomic.Pointer[ReleasePolicy]
+	rel           releaseState
 }
 
 // Candidate is a title offered by «Найти и добавить»: a TMDB movie or
@@ -519,7 +522,9 @@ func (s *Service) Run(ctx context.Context) {
 	disk := time.NewTicker(30 * time.Second)
 	prune := time.NewTicker(5 * time.Minute)
 	auto := time.NewTicker(autoCheckEvery)
+	release := time.NewTicker(releaseEvery)
 	defer auto.Stop()
+	defer release.Stop()
 	defer progress.Stop()
 	defer disk.Stop()
 	defer prune.Stop()
@@ -537,6 +542,8 @@ func (s *Service) Run(ctx context.Context) {
 			s.prune(ctx)
 		case now := <-auto.C:
 			s.checkAutoReplace(ctx, now)
+		case <-release.C:
+			s.ReleaseSweep(ctx)
 		}
 	}
 }

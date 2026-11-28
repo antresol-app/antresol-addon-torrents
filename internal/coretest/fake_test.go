@@ -157,3 +157,23 @@ func TestFake_FilesUnderAndBindRef(t *testing.T) {
 		t.Fatalf("clear %v %v", l.Bound("abc"), err)
 	}
 }
+
+// UnbindRef takes the ref off its files (they stay in Files) and records
+// the call.
+func TestFake_UnbindRef(t *testing.T) {
+	ctx := context.Background()
+	l := fixture()
+	ep1 := "/m/series/Сёгун (2024)/Season 1/S01E01.mkv"
+	if _, _, err := l.BindRef(ctx, "abc", []string{ep1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.UnbindRef(ctx, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Bound("abc")) != 0 || !slices.Equal(l.Unbound, []string{"abc"}) {
+		t.Fatalf("bound %v unbound %v", l.Bound("abc"), l.Unbound)
+	}
+	if fs, _ := l.FilesUnder(ctx, "/m/series"); len(fs) != 2 {
+		t.Fatalf("the files went with the ref: %+v", fs)
+	}
+}

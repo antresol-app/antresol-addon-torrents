@@ -32,10 +32,14 @@ type Library struct {
 	Files   []library.File
 	Imports [][]string
 	Refs    map[string][]string
-	Missing map[string]bool // paths Import reports missing
-	Taken   map[string]bool // paths Import reports bound to another addon
-	Owners  map[int64][]string
-	Audio   map[int64]addonkit.SeriesAudio
+	// Unbound lists the refs UnbindRef took off, in order; UnbindErr, when
+	// set, is what UnbindRef fails with (the core unreachable).
+	Unbound   []string
+	UnbindErr error
+	Missing   map[string]bool // paths Import reports missing
+	Taken     map[string]bool // paths Import reports bound to another addon
+	Owners    map[int64][]string
+	Audio     map[int64]addonkit.SeriesAudio
 	// ItemAliases answers Aliases by item id (the API's Item.aliases; a
 	// field cannot share the method's name).
 	ItemAliases map[int64][]string
@@ -463,4 +467,16 @@ func (l *Library) BindRef(_ context.Context, ref string, paths []string) (missin
 		l.Refs[ref] = bound
 	}
 	return missing, taken, nil
+}
+
+// UnbindRef takes ref off its files (they stay in Files) and records it.
+func (l *Library) UnbindRef(_ context.Context, ref string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.UnbindErr != nil {
+		return l.UnbindErr
+	}
+	delete(l.Refs, ref)
+	l.Unbound = append(l.Unbound, ref)
+	return nil
 }

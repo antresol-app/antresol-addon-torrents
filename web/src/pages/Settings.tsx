@@ -9,15 +9,15 @@
 // its own endpoint, by its button, once the address answers.
 import { ApiError, Icon, ui } from '@antresol/addon-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getEngine, getSettings, saveFlareSolverr, saveNoSeeding, saveSettings } from '../api'
-import { useT } from '../i18n'
+import { getEngine, getReleaseSetting, getSettings, saveFlareSolverr, saveNoSeeding, saveReleaseSetting, saveSettings } from '../api'
+import { lang, useT } from '../i18n'
 import { LANGS, langLabel } from '../langs'
 import { setTitle } from '../title'
-import type { AdminSettings, EngineStatus, HelperStatus, LangCode, MusicFormat, Mp3Bitrate, Voice } from '../types'
+import type { AdminSettings, EngineStatus, HelperStatus, LangCode, MusicFormat, Mp3Bitrate, ReleaseSetting, Voice } from '../types'
 import m from './Manage.module.css'
 import styles from './Settings.module.css'
 
-const { Button, GroupedSection, ListRow, MultiSelect, NumberField, RankedList, SegmentedControl, Select, Spinner, TextField, Toggle } = ui
+const { Button, GroupedSection, ListRow, MultiSelect, NumberField, RankedList, SegmentedControl, Select, Sheet, Spinner, TextField, Toggle } = ui
 
 export const SIZE_STOPS = [2, 4, 6, 8, 10, 15, 20, 30, 40, 60, 80, 0]
 
@@ -238,6 +238,7 @@ export function Settings() {
           onSaved={(on) => setNoSeed((s) => ({ ...s, on }))}
           onForced={() => setNoSeed({ on: true, forced: true })}
         />
+        <ReleaseAfterDownloadRow />
         <ListRow label={t('settings.uploadLimit')} hint={t('settings.uploadLimit.hint')}>
           {values.uploadLimited && <UploadLimitField mbs={mbs} onChange={(v) => change({ uploadLimitKBs: Math.round(v * 1024) }, 700)} />}
           <Toggle
@@ -414,6 +415,73 @@ export function NoSeedingRow({ on, forced, onSaved, onForced }: { on: boolean; f
       status={error || undefined}
     >
       <Toggle label={t('settings.noSeeding')} checked={value} disabled={forced} onChange={(v) => void change(v)} />
+    </ListRow>
+  )
+}
+
+/**
+ * «Отпускать торренты после загрузки»: on its own endpoint, off until an
+ * admin turns it on. Turning it on asks first (it cannot be undone for the
+ * torrents it takes): the sheet says how many torrents and how many GB it
+ * would release right now, counted by the server when the toggle is
+ * pressed. Turning it off is saved at once.
+ */
+export function ReleaseAfterDownloadRow() {
+  const t = useT()
+  const [st, setSt] = useState<ReleaseSetting | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const ac = new AbortController()
+    getReleaseSetting(ac.signal).then(setSt, (e) => {
+      if (!ac.signal.aborted) setError(errorText(e, t('settings.loadFailed')))
+    })
+    return () => ac.abort()
+  }, [t])
+  const save = async (on: boolean) => {
+    setBusy(true)
+    setError('')
+    try {
+      await saveReleaseSetting(on)
+      setSt((s) => (s ? { ...s, on } : s))
+      setAsking(false)
+    } catch (e) {
+      setError(errorText(e, t('settings.saveFailed')))
+      setAsking(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const change = async (on: boolean) => {
+    if (!on) return void save(false)
+    setError('')
+    // what it would take now, as of this moment
+    try {
+      setSt(await getReleaseSetting())
+    } catch {
+      /* the numbers shown are the earlier ones */
+    }
+    setAsking(true)
+  }
+  const count = st?.releasable?.count ?? 0
+  const gb = new Intl.NumberFormat(lang() === 'en' ? 'en-US' : 'ru-RU', { maximumFractionDigits: 1 }).format((st?.releasable?.bytes ?? 0) / 1024 ** 3)
+  return (
+    <ListRow label={t('tsettings.release.label')} hint={t('tsettings.release.hint')} status={error || undefined}>
+      <Toggle label={t('tsettings.release.label')} checked={!!st?.on} disabled={!st || busy} onChange={(v) => void change(v)} />
+      {asking && (
+        <Sheet
+          title={t('tsettings.release.confirmTitle')}
+          message={t('tsettings.release.confirm', { count, gb })}
+          icon={<Icon name="send" size={34} strokeWidth={1.6} />}
+          busy={busy}
+          onCancel={() => setAsking(false)}
+          actions={[
+            { label: t('common.cancel'), kind: 'cancel', run: () => setAsking(false) },
+            { label: t('tsettings.release.enable'), kind: 'primary', run: () => void save(true) },
+          ]}
+        />
+      )}
     </ListRow>
   )
 }

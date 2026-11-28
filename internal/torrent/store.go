@@ -42,6 +42,9 @@ type record struct {
 	// Files is the selection (AddOptions.Files, normalised); nil = whole
 	// torrent. Written by insert only: it never changes.
 	Files []int
+	// KeepListed: «Не отпускать» — the torrent stays in the list after it
+	// finishes, whatever the release setting says.
+	KeepListed bool
 }
 
 type store struct{ db *sql.DB }
@@ -75,11 +78,11 @@ func (s *store) insert(ctx context.Context, r record) error {
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO torrents
 		(infohash, name, mode, save_dir, target_dir, item_id, added_by, added_by_uid, added_at, completed_at,
-		 uploaded, downloaded, status, error, source_url, magnet, release_json, files_json)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 uploaded, downloaded, status, error, source_url, magnet, release_json, files_json, keep_listed)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.InfoHash, r.Name, r.Mode, r.SaveDir, nullStr(r.TargetDir), r.ItemID, r.AddedBy, nullStr(r.AddedByUID),
 		r.AddedAt.UTC().Format(timeLayout), nullTime(r.CompletedAt), r.Uploaded, r.Downloaded,
-		r.Status, nullStr(r.Error), nullStr(r.SourceURL), nullStr(r.Magnet), rel, files)
+		r.Status, nullStr(r.Error), nullStr(r.SourceURL), nullStr(r.Magnet), rel, files, r.KeepListed)
 	return err
 }
 
@@ -106,9 +109,9 @@ func (s *store) update(ctx context.Context, r record) error {
 
 func (s *store) updateOnce(ctx context.Context, r record) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE torrents SET name=?, mode=?, save_dir=?, target_dir=?,
-		completed_at=?, uploaded=?, downloaded=?, status=?, error=?, magnet=? WHERE infohash=?`,
+		completed_at=?, uploaded=?, downloaded=?, status=?, error=?, magnet=?, keep_listed=? WHERE infohash=?`,
 		r.Name, r.Mode, r.SaveDir, nullStr(r.TargetDir), nullTime(r.CompletedAt), r.Uploaded,
-		r.Downloaded, r.Status, nullStr(r.Error), nullStr(r.Magnet), r.InfoHash)
+		r.Downloaded, r.Status, nullStr(r.Error), nullStr(r.Magnet), r.KeepListed, r.InfoHash)
 	return err
 }
 
@@ -162,7 +165,7 @@ func (s *store) delete(ctx context.Context, ih string) error {
 func (s *store) all(ctx context.Context) ([]record, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT infohash, name, mode, save_dir, target_dir, item_id,
 		added_by, added_at, completed_at, uploaded, downloaded, status, error, source_url, magnet,
-		release_json, files_json, COALESCE(added_by_uid, '') FROM torrents ORDER BY added_at, rowid`)
+		release_json, files_json, COALESCE(added_by_uid, ''), keep_listed FROM torrents ORDER BY added_at, rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +177,7 @@ func (s *store) all(ctx context.Context) ([]record, error) {
 		var item, by sql.NullInt64
 		var added string
 		if err := rows.Scan(&r.InfoHash, &r.Name, &r.Mode, &r.SaveDir, &target, &item, &by, &added,
-			&completed, &r.Uploaded, &r.Downloaded, &r.Status, &errStr, &src, &magnet, &rel, &files, &r.AddedByUID); err != nil {
+			&completed, &r.Uploaded, &r.Downloaded, &r.Status, &errStr, &src, &magnet, &rel, &files, &r.AddedByUID, &r.KeepListed); err != nil {
 			return nil, err
 		}
 		r.TargetDir, r.Error, r.SourceURL, r.Magnet = target.String, errStr.String, src.String, magnet.String

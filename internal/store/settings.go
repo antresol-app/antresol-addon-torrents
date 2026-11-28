@@ -16,6 +16,7 @@ const (
 	keyUploadKBs     = "upload_limit_kbs"
 	keyStreamCacheGB = "stream_cache_gb"
 	keyFlareSolverr  = "flaresolverr_url"
+	keyReleaseAfter  = "release_after_download"
 )
 
 // Settings reads and writes the addon's settings rows. Values are stored
@@ -80,6 +81,18 @@ func (s Settings) NoSeeding(ctx context.Context) (bool, error) { return s.flag(c
 // only boot.NoSeed calls). Only boot.NoSeed decides what the engine does.
 func (s Settings) SaveNoSeeding(ctx context.Context, on bool) error {
 	return s.set(ctx, keyNoSeeding, flagValue(on))
+}
+
+// ReleaseAfterDownload is the saved «Отпускать торренты после загрузки»
+// setting (false without a row): a finished torrent leaves the list and
+// its library files stay (acquire.Service.ReleaseSweep).
+func (s Settings) ReleaseAfterDownload(ctx context.Context) (bool, error) {
+	return s.flag(ctx, keyReleaseAfter)
+}
+
+// SaveReleaseAfterDownload saves it.
+func (s Settings) SaveReleaseAfterDownload(ctx context.Context, on bool) error {
+	return s.set(ctx, keyReleaseAfter, flagValue(on))
 }
 
 // Upload is the upload limit: limited and KB/s (false, 0 without rows).

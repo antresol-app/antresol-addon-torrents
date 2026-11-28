@@ -154,3 +154,36 @@ func TestStore_AddonStateTables(t *testing.T) {
 		t.Fatal("import_refs took a path twice")
 	}
 }
+
+// TestSettings_ReleaseAfterDownload: «Отпускать торренты после загрузки»
+// is off without a row and round-trips as "1"/"0"; a stored value that is
+// neither is an error, never a default.
+func TestSettings_ReleaseAfterDownload(t *testing.T) {
+	ctx := context.Background()
+	s := settings(t)
+	if on, err := s.ReleaseAfterDownload(ctx); err != nil || on {
+		t.Fatalf("ReleaseAfterDownload = %v, %v; want false", on, err)
+	}
+	if err := s.SaveReleaseAfterDownload(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := s.ReleaseAfterDownload(ctx); err != nil || !on {
+		t.Fatalf("ReleaseAfterDownload = %v, %v after saving true", on, err)
+	}
+	var raw string
+	if err := s.DB.QueryRow(`SELECT value FROM settings WHERE key='release_after_download'`).Scan(&raw); err != nil || raw != "1" {
+		t.Fatalf("stored %q, %v; want 1", raw, err)
+	}
+	if err := s.SaveReleaseAfterDownload(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.ReleaseAfterDownload(ctx); on {
+		t.Fatal("still on after saving false")
+	}
+	if _, err := s.DB.Exec(`UPDATE settings SET value='yes' WHERE key='release_after_download'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReleaseAfterDownload(ctx); err == nil {
+		t.Fatal("accepted 'yes'")
+	}
+}

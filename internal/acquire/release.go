@@ -1,0 +1,415 @@
+package acquire
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
+	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
+	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
+)
+
+// «Отпускать торренты после загрузки».
+//
+// A finished download's torrent keeps its files in the torrents folder as
+// a second name of each library file (a hard link), which stops the core's
+// optimizer from re-encoding the library's copy. Releasing a torrent takes
+// it out of the list and removes the torrent's own names (Remove with its
+// data: the library's files are never touched, libraryKeep), then unbinds
+// the ref from the library's files so the core no longer ties them to a
+// download. What cannot be undone — new episodes cannot be added to such a
+// torrent, nor can it be re-verified — is why the setting is off by
+// default and says so before it is turned on.
+//
+// A torrent is released only when everything it holds is already the
+// library's: each selected video and audio file is a library file bound to
+// the torrent's ref, and what else was selected is small (the .nfo, covers,
+// subtitles). Nothing here touches the engine's no-seeding setting.
+
+// releaseEvery spaces the sweeps of Run: a finished download is released
+// within about this long of being put into the library.
+const releaseEvery = time.Minute
+
+// releaseExtraMax is the largest selected file that is not the library's
+// that a release may delete along with the torrent.
+const releaseExtraMax = 10 << 20
+
+// The reasons a torrent is not released (releaseReason); "" = it is
+// releasable.
+const (
+	reasonNotComplete   = "not_complete"
+	reasonStream        = "stream"
+	reasonKeepListed    = "keep_listed"
+	reasonNotOrganized  = "not_organized"
+	reasonPinned        = "pinned"
+	reasonFollowed      = "followed"
+	reasonNotInLibrary  = "not_in_library"
+	reasonExtraFiles    = "extra_files"
+	reasonSeriesOngoing = "series_ongoing"
+	reasonDirect        = "direct"
+)
+
+// releaseMessages are what the admin is told when «Отпустить сейчас» is
+// refused, by reason.
+var releaseMessages = map[string]string{
+	reasonNotComplete:   "Торрент ещё не загружен",
+	reasonStream:        "Это просмотр, а не загрузка",
+	reasonKeepListed:    "У торрента стоит отметка «Не отпускать»",
+	reasonNotOrganized:  "Торрент ещё не добавлен в медиатеку",
+	reasonPinned:        "Эта раздача закреплена за сериалом",
+	reasonFollowed:      "За этим фильмом или сериалом идёт слежение",
+	reasonNotInLibrary:  "Не все видео и аудио из торрента есть в медиатеке",
+	reasonExtraFiles:    "В торренте есть крупные файлы, которых нет в медиатеке",
+	reasonSeriesOngoing: "Сериал ещё выходит",
+	reasonDirect:        "Прямую загрузку нельзя отпустить",
+}
+
+// ReleasePolicy is what the release rules ask of the rest of the addon;
+// SetReleasePolicy gives it to the service. A service without one never
+// releases by itself.
+type ReleasePolicy struct {
+	// Enabled is the saved «Отпускать торренты после загрузки» setting.
+	Enabled func(ctx context.Context) (bool, error)
+	// Following: the title has an active follow («Следить», «Хочу
+	// посмотреть»), which downloads more of it into new torrents.
+	Following func(ctx context.Context, kind string, tmdbID int64) (bool, error)
+	// SeriesStatus is the core's status of the tracked series (airing,
+	// ended, upcoming, unknown), "" when the core does not track it.
+	SeriesStatus func(ctx context.Context, tmdbID int64) (string, error)
+}
+
+// SetReleasePolicy sets the release policy of a running service.
+func (s *Service) SetReleasePolicy(p ReleasePolicy) { s.releasePolicy.Store(&p) }
+
+// releaseState is the service's release bookkeeping.
+type releaseState struct {
+	sweep sync.Mutex // one sweep or manual release at a time
+	// unbind: released torrents whose ref the core could not be asked to
+	// drop yet (retried by the next sweep); guarded by sweep.
+	unbind map[string]bool
+}
+
+// keepLister is implemented by *torrent.Engine.
+type keepLister interface {
+	SetKeepListed(ctx context.Context, infohash string, on bool) error
+}
+
+// SetKeepListed sets «Не отпускать» of a torrent: it stays in the list
+// when it finishes, whatever the release setting says.
+func (s *Service) SetKeepListed(ctx context.Context, ih string, on bool) error {
+	if IsDirect(ih) {
+		return uerr(ErrInvalid, releaseMessages[reasonDirect])
+	}
+	kl, ok := s.o.Engine.(keepLister)
+	if !ok {
+		return uerr(ErrUnavailable, "Отметка «Не отпускать» недоступна")
+	}
+	return notFound(kl.SetKeepListed(ctx, strings.ToLower(ih), on))
+}
+
+// Releasable is how many torrents the release would take now and their
+// size, by the automatic rules (the count the setting's confirm shows).
+type Releasable struct {
+	Count int   `json:"count"`
+	Bytes int64 `json:"bytes"`
+}
+
+// Releasable counts the torrents the automatic release would take, the
+// setting aside.
+func (s *Service) Releasable(ctx context.Context) (Releasable, error) {
+	var out Releasable
+	for _, st := range s.o.Engine.List() {
+		reason, err := s.releaseReason(ctx, st.InfoHash, false)
+		if err != nil {
+			return Releasable{}, err
+		}
+		if reason == "" {
+			out.Count++
+			out.Bytes += st.Size
+		}
+	}
+	return out, nil
+}
+
+// ReleaseSweep releases every torrent the rules allow, when the setting is
+// on (the monitor's tick); it answers how many it released. It also asks
+// the core again to unbind the refs an earlier release could not.
+func (s *Service) ReleaseSweep(ctx context.Context) int {
+	s.rel.sweep.Lock()
+	defer s.rel.sweep.Unlock()
+	s.retryUnbinds(ctx)
+	p := s.releasePolicy.Load()
+	if p == nil || p.Enabled == nil {
+		return 0
+	}
+	on, err := p.Enabled(ctx)
+	if err != nil {
+		// an unreadable setting never releases
+		s.log.Warn("release setting", "err", err)
+		return 0
+	}
+	if !on {
+		return 0
+	}
+	n := 0
+	for _, st := range s.o.Engine.List() {
+		if ctx.Err() != nil {
+			break
+		}
+		reason, err := s.releaseReason(ctx, st.InfoHash, false)
+		if err != nil {
+			s.log.Warn("release rules", "infohash", st.InfoHash, "err", err)
+			continue
+		}
+		if reason != "" {
+			continue
+		}
+		if err := s.releaseOne(ctx, st.InfoHash); err != nil {
+			s.log.Warn("release torrent", "infohash", st.InfoHash, "err", err)
+			if _, listed := s.o.Engine.Get(st.InfoHash); listed {
+				continue // it stays, tried again next time
+			}
+		}
+		n++
+		s.log.Info("finished torrent released: its files stay in the library", "infohash", st.InfoHash)
+	}
+	return n
+}
+
+// ReleaseNow is the admin's «Отпустить сейчас»: the rules of the sweep
+// but for the setting, and but for what the admin overrides: a series that
+// is still coming out and a follow.
+func (s *Service) ReleaseNow(ctx context.Context, ih string) error {
+	ih = strings.ToLower(ih)
+	s.rel.sweep.Lock()
+	defer s.rel.sweep.Unlock()
+	reason, err := s.releaseReason(ctx, ih, true)
+	if err != nil {
+		return notFound(err)
+	}
+	if reason != "" {
+		return uerr(ErrInvalid, releaseMessages[reason])
+	}
+	return s.releaseOne(ctx, ih)
+}
+
+// releaseOne removes the torrent with its own files (the library's stay)
+// and asks the core to unbind its ref. The torrent is gone from the list
+// once Remove returned, whatever the unbinding does: a failed one is
+// remembered for the next sweep.
+func (s *Service) releaseOne(ctx context.Context, ih string) error {
+	ih = strings.ToLower(ih)
+	if err := s.Remove(ctx, ih, true); err != nil {
+		return err
+	}
+	if err := s.o.Library.UnbindRef(ctx, ih); err != nil {
+		if s.rel.unbind == nil {
+			s.rel.unbind = map[string]bool{}
+		}
+		s.rel.unbind[ih] = true
+		return wrapErr(ErrUnavailable, "Торрент убран из списка, но медиатека не ответила: файлы отвяжутся позже", err)
+	}
+	return nil
+}
+
+func (s *Service) retryUnbinds(ctx context.Context) {
+	for ih := range s.rel.unbind {
+		if err := s.o.Library.UnbindRef(ctx, ih); err != nil {
+			s.log.Warn("unbind a released torrent", "infohash", ih, "err", err)
+			continue
+		}
+		delete(s.rel.unbind, ih)
+	}
+}
+
+// releaseReason says why torrent ih is not released ("" = it is). manual
+// leaves out the rules the admin overrides: that a series is still coming
+// out and that a follow downloads the title. An error is a check that
+// could not be made (the torrent is kept); ErrNotFound-kind for a torrent
+// the engine lacks.
+func (s *Service) releaseReason(ctx context.Context, ih string, manual bool) (string, error) {
+	ih = strings.ToLower(ih)
+	if IsDirect(ih) {
+		return reasonDirect, nil
+	}
+	h, ok := s.o.Engine.Get(ih)
+	if !ok {
+		return "", torrent.ErrNotFound
+	}
+	st := h.Status()
+	switch {
+	case st.Mode == torrent.ModeStream:
+		return reasonStream, nil
+	case st.KeepListed:
+		return reasonKeepListed, nil
+	case st.CompletedAt == nil || st.Error != "" || st.Status != torrent.StatusSeeding || st.DataMissing:
+		return reasonNotComplete, nil
+	}
+	if dk, ok := s.o.Engine.(dataKeeper); ok {
+		// a torrent without a data root is moving: Remove would not
+		// spare the library's files then
+		if _, ok := dk.DataRoot(ih); !ok {
+			return reasonNotComplete, nil
+		}
+	}
+	a, err := s.acquisition(ctx, ih)
+	hasAcq := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if hasAcq && (!a.OrganizedAt.Valid || a.Error != "") {
+		return reasonNotOrganized, nil
+	}
+	var pinned int
+	if err := s.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_releases WHERE lower(infohash)=?`, ih).Scan(&pinned); err != nil {
+		return "", err
+	}
+	if pinned > 0 {
+		return reasonPinned, nil
+	}
+	p := s.releasePolicy.Load()
+	if !manual && hasAcq && a.TMDBID > 0 && (a.Kind == KindMovie || a.Kind == KindSeries) && p != nil && p.Following != nil {
+		on, err := p.Following(ctx, a.Kind, int64(a.TMDBID))
+		if err != nil {
+			return "", err
+		}
+		if on {
+			return reasonFollowed, nil
+		}
+	}
+	lib, err := s.releaseLibrary(ctx, ih)
+	if err != nil {
+		return "", err
+	}
+	if reason := releaseFiles(h.Files(), lib); reason != "" {
+		return reason, nil
+	}
+	if manual {
+		return "", nil
+	}
+	series, tmdbID := hasAcq && a.Kind == KindSeries, int64(a.TMDBID)
+	if !hasAcq {
+		// added by hand: a series is known by the library's episode its
+		// files became (no TMDB id then)
+		series, tmdbID = s.releaseIsSeries(ctx, ih), 0
+	}
+	if !series {
+		return "", nil
+	}
+	if tmdbID <= 0 || p == nil || p.SeriesStatus == nil {
+		return reasonSeriesOngoing, nil
+	}
+	status, err := p.SeriesStatus(ctx, tmdbID)
+	if err != nil {
+		s.log.Warn("series status", "tmdb", tmdbID, "err", err)
+		return reasonSeriesOngoing, nil
+	}
+	if status != "ended" {
+		return reasonSeriesOngoing, nil // airing, upcoming, unknown, not tracked
+	}
+	return "", nil
+}
+
+// releaseIsSeries: one of the library's files bound to ih is an episode.
+func (s *Service) releaseIsSeries(ctx context.Context, ih string) bool {
+	if s.o.Library == nil {
+		return false
+	}
+	files, err := s.o.Library.RefFiles(ctx, ih)
+	if err != nil || len(files) == 0 {
+		return false
+	}
+	it, ok, err := s.o.Library.ItemOfFile(ctx, files[0].FileID)
+	return err == nil && ok && it.Kind == library.KindEpisode
+}
+
+// libFiles are the library's files bound to a torrent's ref.
+type libFiles struct {
+	paths map[string]bool // cleaned, in NFC
+	infos []os.FileInfo
+}
+
+// releaseLibrary is the library's files bound to ih (none: an empty set).
+func (s *Service) releaseLibrary(ctx context.Context, ih string) (libFiles, error) {
+	lib := libFiles{paths: map[string]bool{}}
+	if s.o.Library == nil {
+		return lib, nil
+	}
+	files, err := s.o.Library.RefFiles(ctx, ih)
+	if err != nil {
+		return lib, err
+	}
+	for _, f := range files {
+		lib.paths[nfc(filepath.Clean(f.Path))] = true
+		fi, err := os.Stat(f.Path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue // the library lost it: it matches nothing
+			}
+			return lib, err
+		}
+		lib.infos = append(lib.infos, fi)
+	}
+	return lib, nil
+}
+
+// has reports whether the torrent's file p is one of them: the same path,
+// or the same file under another name (the hard link organize made).
+func (l libFiles) has(p string) bool {
+	if l.paths[nfc(filepath.Clean(p))] {
+		return true
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	for _, x := range l.infos {
+		if os.SameFile(fi, x) {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseFiles checks the torrent's selected files against the library's:
+// reasonNotInLibrary when a video or audio file is not the library's (or
+// the library has none of them), reasonExtraFiles when another file that
+// is not the library's is large; "" otherwise.
+func releaseFiles(files []torrent.FileInfo, lib libFiles) string {
+	inLibrary, extra := false, false
+	for _, f := range files {
+		if !f.Selected {
+			continue
+		}
+		switch {
+		case lib.has(f.FullPath):
+			inLibrary = true
+		case releaseMedia(f.FullPath):
+			return reasonNotInLibrary
+		case f.Size > releaseExtraMax:
+			extra = true
+		}
+	}
+	switch {
+	case !inLibrary:
+		return reasonNotInLibrary
+	case extra:
+		return reasonExtraFiles
+	}
+	return ""
+}
+
+// releaseAudio are audio files of a release the library's scanners do not
+// index as music (the external tracks of a film).
+var releaseAudio = map[string]bool{".mka": true, ".ac3": true, ".eac3": true, ".dts": true, ".thd": true}
+
+// releaseMedia: the file is video or audio, which the library must have.
+func releaseMedia(p string) bool {
+	return organize.IsVideo(p) || library.IsMusicFile(p) || library.IsAudiobookFile(p) || releaseAudio[strings.ToLower(filepath.Ext(p))]
+}

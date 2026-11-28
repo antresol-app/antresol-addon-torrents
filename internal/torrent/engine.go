@@ -225,6 +225,9 @@ type Status struct {
 	DataMissing bool `json:"dataMissing,omitempty"`
 	// Parked: finished and out of the swarm, seeding being off (noseed.go).
 	Parked bool `json:"parked,omitempty"`
+	// KeepListed: «Не отпускать» — the admin keeps it in the list after it
+	// finishes (SetKeepListed).
+	KeepListed bool `json:"keepListed,omitempty"`
 	// SelectedFiles of TotalFiles are downloaded (equal without a
 	// selection; both 0 before the metadata). Size and Done cover only the
 	// selected files.
@@ -1927,6 +1930,24 @@ func (e *Engine) setHold(ctx context.Context, infohash, hold string) error {
 	return e.persistUnlock(ctx, en.rec)
 }
 
+// SetKeepListed sets «Не отпускать» of a torrent: with it on, the release
+// of finished torrents (acquire.Service.ReleaseSweep) leaves the torrent in
+// the list. The row is written before it returns.
+func (e *Engine) SetKeepListed(ctx context.Context, infohash string, on bool) error {
+	e.mu.Lock()
+	en, err := e.entry(infohash)
+	if err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	if en.rec.KeepListed == on {
+		e.mu.Unlock()
+		return nil
+	}
+	en.rec.KeepListed = on
+	return e.persistUnlock(ctx, en.rec)
+}
+
 // persistUnlock queues r with e.mu held, releases e.mu and waits for the
 // write without it (persister), returning the write's error.
 func (e *Engine) persistUnlock(ctx context.Context, r record) error {
@@ -1965,7 +1986,7 @@ func (e *Engine) statusOf(en *entry) Status {
 	s := Status{
 		InfoHash: en.ih, Name: r.Name, Mode: r.Mode, ItemID: r.ItemID, AddedBy: r.AddedBy, AddedByUID: r.AddedByUID, AddedAt: r.AddedAt,
 		CompletedAt: r.CompletedAt, SaveDir: r.SaveDir, Error: r.Error,
-		UpRate: en.upRate, DownRate: en.downRate,
+		UpRate: en.upRate, DownRate: en.downRate, KeepListed: r.KeepListed,
 	}
 	s.Uploaded, s.Downloaded = e.totals(en)
 	t := en.t

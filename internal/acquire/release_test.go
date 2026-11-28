@@ -1,0 +1,509 @@
+package acquire
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
+	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
+)
+
+const relIH = "cccccccccccccccccccccccccccccccccccccccc"
+
+// relPolicy is a release policy over plain maps: the setting, the active
+// follows ("kind:tmdb") and the tracked statuses of series by TMDB id.
+type relPolicy struct {
+	on        bool
+	follows   map[string]bool
+	statuses  map[int64]string // absent: the core does not track the title
+	statusErr error
+	asked     atomic.Int32 // SeriesStatus calls
+}
+
+func (p *relPolicy) policy() ReleasePolicy {
+	return ReleasePolicy{
+		Enabled: func(context.Context) (bool, error) { return p.on, nil },
+		Following: func(_ context.Context, kind string, id int64) (bool, error) {
+			return p.follows[kind+":"+strconv.FormatInt(id, 10)], nil
+		},
+		SeriesStatus: func(_ context.Context, id int64) (string, error) {
+			p.asked.Add(1)
+			return p.statuses[id], p.statusErr
+		},
+	}
+}
+
+// relFx is a finished download for the release rules: a torrent of the
+// fake engine with a video and an .nfo, the library's hard link of the
+// video, the ref bound to it and an organized acquisition.
+type relFx struct {
+	e      *env
+	pol    *relPolicy
+	ih     string
+	video  string // the torrent's file
+	lib    string // the library's link of it
+	nfo    string
+	h      *fakeHandle
+	fileID int64
+}
+
+// relCase changes the fixture before the rules look at it.
+type relCase struct {
+	name   string
+	reason string // "" = releasable
+	mutate func(t *testing.T, f *relFx)
+}
+
+func newRelFx(t *testing.T) *relFx {
+	t.Helper()
+	e := newEnv(t)
+	f := &relFx{e: e, pol: &relPolicy{on: true, follows: map[string]bool{}, statuses: map[int64]string{}}, ih: relIH}
+	dir := filepath.Join(e.root, "torrents", "movies", "Матрица.1999")
+	f.video = writeFile(t, dir, "Матрица.1999.mkv", "video bytes")
+	f.nfo = writeFile(t, dir, "Матрица.1999.nfo", "small text")
+	f.lib = filepath.Join(e.root, "media/movies", "Матрица (1999)", "Матрица (1999).mkv")
+	if err := os.MkdirAll(filepath.Dir(f.lib), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(f.video, f.lib); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	f.h = e.eng.put(torrent.Status{InfoHash: f.ih, Mode: torrent.ModeDownload, Status: torrent.StatusSeeding, CompletedAt: &now, Size: 21, SaveDir: filepath.Dir(dir)})
+	f.h.files = []torrent.FileInfo{
+		{Index: 0, Path: "Матрица.1999/Матрица.1999.mkv", FullPath: f.video, Size: 11, Progress: 1, Selected: true},
+		{Index: 1, Path: "Матрица.1999/Матрица.1999.nfo", FullPath: f.nfo, Size: 10, Progress: 1, Selected: true},
+	}
+	e.lib.Library.Items = []library.Item{{ID: 1, Kind: library.KindMovie, Title: "Матрица", TmdbID: 603}}
+	f.fileID = e.lib.addFile(library.File{ItemID: 1, Path: f.lib})
+	e.lib.Library.Refs = map[string][]string{f.ih: {f.lib}}
+	f.acq(t, KindMovie, 603, true)
+	e.svc.SetReleasePolicy(f.pol.policy())
+	return f
+}
+
+// acq (re)writes the acquisition row of the torrent.
+func (f *relFx) acq(t *testing.T, kind string, tmdb int, organized bool) {
+	t.Helper()
+	f.e.svc.o.DB.Exec(`DELETE FROM acquisitions WHERE infohash=?`, f.ih)
+	org := "NULL"
+	if organized {
+		org = "'2026-11-01T10:00:00Z'"
+	}
+	if _, err := f.e.svc.o.DB.Exec(`INSERT INTO acquisitions (infohash, kind, tmdb_id, title, year, organized_at) VALUES (?, ?, ?, 'Матрица', 1999, `+org+`)`,
+		f.ih, kind, tmdb); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *relFx) status(t *testing.T, fn func(s *torrent.Status)) {
+	t.Helper()
+	f.e.eng.mu.Lock()
+	defer f.e.eng.mu.Unlock()
+	s := f.e.eng.st[f.ih]
+	fn(&s)
+	f.e.eng.st[f.ih] = s
+}
+
+// bigFile adds a selected file of size bytes (a sparse file) to the torrent.
+func (f *relFx) bigFile(t *testing.T, name string, size int64, selected bool) string {
+	t.Helper()
+	p := filepath.Join(filepath.Dir(f.video), name)
+	fh, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fh.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	fh.Close()
+	i := len(f.h.files)
+	f.h.files = append(f.h.files, torrent.FileInfo{Index: i, Path: "Матрица.1999/" + name, FullPath: p, Size: size, Progress: 1})
+	if !selected { // the fake handle reports the selection it holds
+		for j := range i {
+			f.h.selection = append(f.h.selection, j)
+		}
+	}
+	return p
+}
+
+var errBoom = errors.New("boom")
+
+// TestReleaseRules: a finished, organized movie is releasable; each
+// exclusion keeps the torrent, with its reason. The sweep releases only
+// the first; the second column is the manual «Отпустить сейчас», which
+// overrides the series and follow rules only.
+func TestReleaseRules(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		relCase
+		manualOK bool // the manual release goes through anyway
+	}{
+		{relCase{"movie", "", nil}, true},
+		{relCase{"not finished", "not_complete", func(t *testing.T, f *relFx) {
+			f.status(t, func(s *torrent.Status) { s.CompletedAt, s.Status = nil, torrent.StatusDownloading })
+		}}, false},
+		{relCase{"error", "not_complete", func(t *testing.T, f *relFx) {
+			f.status(t, func(s *torrent.Status) { s.Error = "disk gone" })
+		}}, false},
+		{relCase{"paused", "not_complete", func(t *testing.T, f *relFx) {
+			f.status(t, func(s *torrent.Status) { s.Status = torrent.StatusPaused })
+		}}, false},
+		{relCase{"stream cache", "stream", func(t *testing.T, f *relFx) {
+			f.status(t, func(s *torrent.Status) { s.Mode = torrent.ModeStream })
+		}}, false},
+		{relCase{"keep listed", "keep_listed", func(t *testing.T, f *relFx) {
+			f.status(t, func(s *torrent.Status) { s.KeepListed = true })
+		}}, false},
+		{relCase{"not organized yet", "not_organized", func(t *testing.T, f *relFx) { f.acq(t, KindMovie, 603, false) }}, false},
+		{relCase{"organize failed", "not_organized", func(t *testing.T, f *relFx) {
+			f.e.svc.o.DB.Exec(`UPDATE acquisitions SET organize_error='no space' WHERE infohash=?`, f.ih)
+		}}, false},
+		{relCase{"no library files", "not_in_library", func(t *testing.T, f *relFx) { f.e.lib.Library.Refs = nil }}, false},
+		{relCase{"video not in the library", "not_in_library", func(t *testing.T, f *relFx) {
+			// a second video the library never took
+			p := writeFile(t, filepath.Dir(f.video), "Матрица.1999.extended.mkv", "another cut")
+			f.h.files = append(f.h.files, torrent.FileInfo{Index: 2, Path: "x/Матрица.1999.extended.mkv", FullPath: p, Size: 11, Progress: 1, Selected: true})
+		}}, false},
+		{relCase{"audio not in the library", "not_in_library", func(t *testing.T, f *relFx) {
+			p := writeFile(t, filepath.Dir(f.video), "Матрица.rus.mka", "voice")
+			f.h.files = append(f.h.files, torrent.FileInfo{Index: 2, Path: "x/Матрица.rus.mka", FullPath: p, Size: 5, Progress: 1, Selected: true})
+		}}, false},
+		{relCase{"library file is another file of the same name", "not_in_library", func(t *testing.T, f *relFx) {
+			// a copy, not a link: the library has no file of the torrent's
+			other := filepath.Join(f.e.root, "media/movies", "Другое (2000)", "Другое (2000).mkv")
+			writeFile(t, filepath.Dir(other), filepath.Base(other), "video bytes")
+			f.e.lib.Library.Files[0].Path = other
+			f.e.lib.Library.Refs = map[string][]string{f.ih: {other}}
+		}}, false},
+		{relCase{"big extra file", "extra_files", func(t *testing.T, f *relFx) { f.bigFile(t, "bonus.iso", releaseExtraMax+1, true) }}, false},
+		{relCase{"small extra file", "", func(t *testing.T, f *relFx) { f.bigFile(t, "cover.jpg", releaseExtraMax, true) }}, true},
+		{relCase{"big file not selected", "", func(t *testing.T, f *relFx) { f.bigFile(t, "bonus.iso", releaseExtraMax*5, false) }}, true},
+		{relCase{"followed movie", "followed", func(t *testing.T, f *relFx) { f.pol.follows["movie:603"] = true }}, true},
+		{relCase{"pinned release", "pinned", func(t *testing.T, f *relFx) {
+			if _, err := f.e.svc.o.DB.Exec(`INSERT INTO pinned_releases (title_id, infohash, pinned_at) VALUES (5, ?, 'x')`, strings.ToUpper(f.ih)); err != nil {
+				t.Fatal(err)
+			}
+		}}, false},
+		{relCase{"series, no TMDB id", "series_ongoing", func(t *testing.T, f *relFx) { f.acq(t, KindSeries, 0, true) }}, true},
+		{relCase{"series, not tracked", "series_ongoing", func(t *testing.T, f *relFx) { f.acq(t, KindSeries, 1399, true) }}, true},
+		{relCase{"series, airing", "series_ongoing", func(t *testing.T, f *relFx) {
+			f.acq(t, KindSeries, 1399, true)
+			f.pol.statuses[1399] = "airing"
+		}}, true},
+		{relCase{"series, upcoming", "series_ongoing", func(t *testing.T, f *relFx) {
+			f.acq(t, KindSeries, 1399, true)
+			f.pol.statuses[1399] = "upcoming"
+		}}, true},
+		{relCase{"series, unknown status", "series_ongoing", func(t *testing.T, f *relFx) {
+			f.acq(t, KindSeries, 1399, true)
+			f.pol.statuses[1399] = "unknown"
+		}}, true},
+		{relCase{"series, status unreadable", "series_ongoing", func(t *testing.T, f *relFx) {
+			f.acq(t, KindSeries, 1399, true)
+			f.pol.statuses[1399] = "ended"
+			f.pol.statusErr = errBoom
+		}}, true},
+		{relCase{"series, ended", "", func(t *testing.T, f *relFx) {
+			f.acq(t, KindSeries, 1399, true)
+			f.pol.statuses[1399] = "ended"
+		}}, true},
+		{relCase{"series, ended but followed", "followed", func(t *testing.T, f *relFx) {
+			f.acq(t, KindSeries, 1399, true)
+			f.pol.statuses[1399] = "ended"
+			f.pol.follows["series:1399"] = true
+		}}, true},
+		{relCase{"series without an acquisition", "series_ongoing", func(t *testing.T, f *relFx) {
+			f.e.svc.o.DB.Exec(`DELETE FROM acquisitions WHERE infohash=?`, f.ih)
+			f.e.lib.Library.Items = append(f.e.lib.Library.Items, library.Item{ID: 2, Kind: library.KindEpisode, Title: "S01E01", ParentID: 1})
+			f.e.lib.Library.Files[0].ItemID = 2
+		}}, true},
+		{relCase{"no acquisition, a movie", "", func(t *testing.T, f *relFx) {
+			f.e.svc.o.DB.Exec(`DELETE FROM acquisitions WHERE infohash=?`, f.ih)
+		}}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRelFx(t)
+			if c.mutate != nil {
+				c.mutate(t, f)
+			}
+			got, err := f.e.svc.releaseReason(ctx, f.ih, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != c.reason {
+				t.Fatalf("reason %q, want %q", got, c.reason)
+			}
+			if n := f.e.svc.ReleaseSweep(ctx); (n == 1) != (c.reason == "") {
+				t.Fatalf("sweep released %d with reason %q", n, c.reason)
+			}
+			_, gone := f.e.eng.removed[f.ih]
+			if gone != (c.reason == "") {
+				t.Fatalf("removed=%v with reason %q", gone, c.reason)
+			}
+		})
+		t.Run(c.name+"/manual", func(t *testing.T) {
+			f := newRelFx(t)
+			if c.mutate != nil {
+				c.mutate(t, f)
+			}
+			err := f.e.svc.ReleaseNow(ctx, f.ih)
+			if (err == nil) != c.manualOK {
+				t.Fatalf("manual release: %v, want ok=%v", err, c.manualOK)
+			}
+			if err != nil {
+				if !errors.Is(err, ErrInvalid) {
+					t.Fatalf("not an invalid request: %v", err)
+				}
+				if msg, _ := UserMessage(err); msg == "" {
+					t.Fatal("no message")
+				}
+				if f.e.eng.removed[f.ih] {
+					t.Fatal("refused, but the torrent was removed")
+				}
+			}
+		})
+	}
+}
+
+// TestReleaseOffByDefault: with the setting off (its default) the sweep
+// takes nothing, however finished the torrents are; turned on, it does.
+func TestReleaseOffByDefault(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	f.pol.on = false
+	if n := f.e.svc.ReleaseSweep(ctx); n != 0 || f.e.eng.removed[f.ih] {
+		t.Fatalf("released %d with the setting off", n)
+	}
+	// a service never given a policy has the setting off too
+	bare := newEnv(t)
+	if n := bare.svc.ReleaseSweep(ctx); n != 0 {
+		t.Fatalf("released %d without a policy", n)
+	}
+	// the count the confirm shows is there without the setting
+	c, err := f.e.svc.Releasable(ctx)
+	if err != nil || c.Count != 1 || c.Bytes != 21 {
+		t.Fatalf("releasable %+v %v", c, err)
+	}
+	f.pol.on = true
+	if n := f.e.svc.ReleaseSweep(ctx); n != 1 || !f.e.eng.removed[f.ih] {
+		t.Fatalf("released %d with the setting on", n)
+	}
+	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != f.ih {
+		t.Fatalf("unbound %v", got)
+	}
+	if c, _ := f.e.svc.Releasable(ctx); c.Count != 0 {
+		t.Fatalf("still releasable after it went: %+v", c)
+	}
+}
+
+// TestManualReleaseOverridesSeries: «Отпустить сейчас» takes a series the
+// core says is still airing and one a follow downloads; it keeps a torrent
+// marked «Не отпускать» and one that is not finished.
+func TestManualReleaseOverridesSeries(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	f.acq(t, KindSeries, 1399, true)
+	f.pol.statuses[1399] = "airing"
+	f.pol.follows["series:1399"] = true
+	if r, _ := f.e.svc.releaseReason(ctx, f.ih, false); r != "followed" {
+		t.Fatalf("the sweep's reason %q", r)
+	}
+	if n := f.e.svc.ReleaseSweep(ctx); n != 0 {
+		t.Fatalf("the sweep released an airing, followed series")
+	}
+	f.status(t, func(s *torrent.Status) { s.KeepListed = true })
+	if err := f.e.svc.ReleaseNow(ctx, f.ih); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a «Не отпускать» torrent released by hand: %v", err)
+	}
+	f.status(t, func(s *torrent.Status) { s.KeepListed = false })
+	if err := f.e.svc.ReleaseNow(ctx, f.ih); err != nil {
+		t.Fatal(err)
+	}
+	if !f.e.eng.removed[f.ih] || !f.e.eng.removedData[f.ih] {
+		t.Fatalf("removed %v with data %v", f.e.eng.removed[f.ih], f.e.eng.removedData[f.ih])
+	}
+	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != f.ih {
+		t.Fatalf("unbound %v", got)
+	}
+	if err := f.e.svc.ReleaseNow(ctx, f.ih); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a torrent that is gone: %v", err)
+	}
+}
+
+// A release whose unbinding fails (the core unreachable) is retried by
+// the next sweep; the torrent is gone from the list meanwhile.
+func TestReleaseRetriesUnbind(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	f.e.lib.Library.UnbindErr = errBoom
+	if err := f.e.svc.ReleaseNow(ctx, f.ih); err == nil {
+		t.Fatal("the failed unbind was not reported")
+	}
+	if !f.e.eng.removed[f.ih] {
+		t.Fatal("the torrent is still listed")
+	}
+	f.e.svc.ReleaseSweep(ctx)
+	if len(f.e.lib.Library.Unbound) != 0 {
+		t.Fatal("unbound while the core fails")
+	}
+	f.e.lib.Library.UnbindErr = nil
+	f.e.svc.ReleaseSweep(ctx) // the setting is on
+	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != f.ih {
+		t.Fatalf("unbound %v", got)
+	}
+	f.e.svc.ReleaseSweep(ctx)
+	if len(f.e.lib.Library.Unbound) != 1 {
+		t.Fatalf("unbound again: %v", f.e.lib.Library.Unbound)
+	}
+}
+
+// SetKeepListed goes to the engine; one that cannot (no engine support,
+// an unknown torrent) says so.
+func TestSetKeepListed(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	if err := f.e.svc.SetKeepListed(ctx, f.ih, true); err != nil {
+		t.Fatal(err)
+	}
+	if !f.e.eng.keepListed[f.ih] {
+		t.Fatal("the engine was not told")
+	}
+	if err := f.e.svc.SetKeepListed(ctx, "dddddddddddddddddddddddddddddddddddddddd", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an unknown torrent: %v", err)
+	}
+}
+
+// realRelease is a finished torrent of the real engine seeded where it
+// lies, with the library's hard link of its video.
+type realRelease struct {
+	*realMusic
+	ih    string
+	video string
+	lib   string
+	nfo   string
+}
+
+func newRealRelease(t *testing.T) *realRelease {
+	t.Helper()
+	m := newRealMusic(t)
+	dir := filepath.Join(m.root, "torrents", "movies", "Матрица.1999")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &realRelease{realMusic: m, video: filepath.Join(dir, "Матрица.1999.mkv"), nfo: filepath.Join(dir, "Матрица.1999.nfo")}
+	for _, p := range []string{r.video, r.nfo} {
+		b := make([]byte, 32<<10) // whole pieces: no piece spans two files
+		rand.Read(b)
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info := metainfo.Info{PieceLength: 16 << 10}
+	if err := info.BuildFromFilePath(dir); err != nil {
+		t.Fatal(err)
+	}
+	ib, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{InfoBytes: ib}
+	var buf bytes.Buffer
+	if err := mi.Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	r.ih = mi.HashInfoBytes().HexString()
+	if _, err := m.eng.AddTorrentFile(context.Background(), buf.Bytes(), torrent.AddOptions{Mode: torrent.ModeSeed, SaveDir: filepath.Dir(dir)}); err != nil {
+		t.Fatal(err)
+	}
+	// the library's name of the video, as organize links it
+	r.lib = filepath.Join(m.root, "media/movies", "Матрица (1999)", "Матрица (1999).mkv")
+	if err := os.MkdirAll(filepath.Dir(r.lib), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(r.video, r.lib); err != nil {
+		t.Fatal(err)
+	}
+	m.repo.Files = []library.File{{ID: 1, Path: r.lib}}
+	m.repo.Refs = map[string][]string{r.ih: {r.lib}}
+	return r
+}
+
+func (r *realRelease) waitFinished(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if h, ok := r.eng.Get(r.ih); ok {
+			if st := h.Status(); st.Status == torrent.StatusSeeding && st.CompletedAt != nil {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("the torrent never finished")
+}
+
+func nlink(t *testing.T, p string) uint64 {
+	t.Helper()
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uint64(fi.Sys().(*syscall.Stat_t).Nlink)
+}
+
+// TestReleaseKeepsLibraryFile: after the release the torrent is gone from
+// the list and from the disk, the library's file is still there (its own
+// name now, Nlink 1), and the core was told to unbind the ref.
+func TestReleaseKeepsLibraryFile(t *testing.T) {
+	ctx := context.Background()
+	r := newRealRelease(t)
+	r.waitFinished(t)
+	r.svc.SetReleasePolicy((&relPolicy{on: true}).policy())
+	if n := nlink(t, r.lib); n != 2 {
+		t.Fatalf("Nlink %d before the release, want the torrent's and the library's name", n)
+	}
+	want, err := os.ReadFile(r.lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.svc.ReleaseSweep(ctx); n != 1 {
+		t.Fatalf("released %d", n)
+	}
+	if _, ok := r.eng.Get(r.ih); ok {
+		t.Fatal("the torrent is still in the engine")
+	}
+	for _, st := range r.eng.List() {
+		if st.InfoHash == r.ih {
+			t.Fatal("the torrent is still in the list")
+		}
+	}
+	got, err := os.ReadFile(r.lib)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("the library's file after the release: %v", err)
+	}
+	if n := nlink(t, r.lib); n != 1 {
+		t.Fatalf("Nlink %d after the release, want 1", n)
+	}
+	for _, p := range []string{r.video, r.nfo} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s is still on the disk: %v", filepath.Base(p), err)
+		}
+	}
+	if got := r.repo.Unbound; len(got) != 1 || got[0] != r.ih {
+		t.Fatalf("UnbindRef calls %v, want [%s]", got, r.ih)
+	}
+}

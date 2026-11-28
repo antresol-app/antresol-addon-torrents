@@ -49,6 +49,9 @@ type Core interface {
 	// has not and those another addon holds.
 	FilesUnder(ctx context.Context, dir string) ([]library.File, error)
 	BindRef(ctx context.Context, ref string, paths []string) (missing, taken []string, err error)
+	// UnbindRef takes ref off this addon's files: they stay in the
+	// library, no longer tied to the download (a released torrent).
+	UnbindRef(ctx context.Context, ref string) error
 }
 
 var _ Core = Library{}
@@ -307,3 +310,5 @@ func (l Library) BindRef(ctx context.Context, ref string, paths []string) (missi
 	b, err := l.C.BindRef(ctx, ref, paths)
 	return b.Missing, b.Taken, err
 }
+
+func (l Library) UnbindRef(ctx context.Context, ref string) error { return l.C.UnbindRef(ctx, ref) }

@@ -329,3 +329,42 @@ func (s *settings) putNoSeeding(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// GET /api/admin/settings/release-after-download → {"on": bool,
+// "releasable": {"count": n, "bytes": n}}: «Отпускать торренты после
+// загрузки» and how many torrents turning it on would release now (the
+// confirm's numbers).
+func (s *settings) getRelease(w http.ResponseWriter, r *http.Request) {
+	on, err := s.Settings.ReleaseAfterDownload(r.Context())
+	if err != nil {
+		httpx.InternalErr(w, r, "admin", "release setting", err)
+		return
+	}
+	n, err := s.Acquire.Releasable(r.Context())
+	if err != nil {
+		httpx.InternalErr(w, r, "admin", "releasable", err)
+		return
+	}
+	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"on": on, "releasable": n})
+}
+
+// PUT /api/admin/settings/release-after-download {"on": bool} → 204. The
+// next sweep of acquire acts on it; it has nothing to do with «Не
+// раздавать» (boot.NoSeed stays the only owner of that).
+func (s *settings) putRelease(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		On *bool `json:"on"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	if in.On == nil {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
+		return
+	}
+	if err := s.Settings.SaveReleaseAfterDownload(r.Context(), *in.On); err != nil {
+		httpx.InternalErr(w, r, "admin", "release setting", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

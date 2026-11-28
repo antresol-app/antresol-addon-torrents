@@ -97,6 +97,14 @@ export interface Torrent {
 
   /** Finished and out of the swarm: seeding is off. */
   parked?: boolean
+  /** «Не отпускать»: it stays in the list when it finishes, whatever «Отпускать торренты после загрузки» says. */
+  keepListed?: boolean
+}
+
+/** GET x/admin/settings/release-after-download: the setting and what turning it on would release now. */
+export interface ReleaseSetting {
+  on: boolean
+  releasable: { count: number; bytes: number }
 }
 
 /** POST x/admin/torrents/{ih}/promote. */

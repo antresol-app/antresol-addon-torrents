@@ -293,6 +293,24 @@ func TestLibrary_BindRef(t *testing.T) {
 	}
 }
 
+// UnbindRef is one DELETE /library/refs/{ref}: the files stay, the ref goes.
+func TestLibrary_UnbindRef(t *testing.T) {
+	var method, path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	l := coreadapt.Library{C: addonkit.NewClient(addonkit.Env{CoreURL: srv.URL, Token: "tok"})}
+	ih := strings.Repeat("ab", 20)
+	if err := l.UnbindRef(ctx, ih); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodDelete || !strings.HasSuffix(path, "/library/refs/"+ih) {
+		t.Fatalf("%s %s", method, path)
+	}
+}
+
 // FileByPath, RefFiles and BindRef over the core's recorded answers.
 func TestLibrary_FilesReplayed(t *testing.T) {
 	l := lib(t)
@@ -307,5 +325,9 @@ func TestLibrary_FilesReplayed(t *testing.T) {
 	missing, taken, err := l.BindRef(ctx, "k-0003", []string{"{root}/music/Кино/Группа крови/01 - Группа крови.mp3"})
 	if err != nil || len(missing) != 0 || len(taken) != 0 {
 		t.Fatalf("bind %v %v %v", missing, taken, err)
+	}
+	// the recorded 204 of taking a ref off its files
+	if err := l.UnbindRef(ctx, "k-0003"); err != nil {
+		t.Fatalf("unbind %v", err)
 	}
 }

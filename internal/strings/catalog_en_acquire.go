@@ -7,6 +7,19 @@ import . "github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n
 // of «Следить» / «Хочу посмотреть».
 func init() {
 	Register(EN, map[string]string{
+		// acquire: «Отпустить сейчас» (release.go)
+		"Торрент ещё не загружен":                                                  "The torrent hasn’t finished downloading",
+		"Это просмотр, а не загрузка":                                              "This is a stream, not a download",
+		"У торрента стоит отметка «Не отпускать»":                                  "The torrent is marked “Don’t release”",
+		"Торрент ещё не добавлен в медиатеку":                                      "The torrent hasn’t been added to the library yet",
+		"Эта раздача закреплена за сериалом":                                       "This torrent is pinned to a series",
+		"За этим фильмом или сериалом идёт слежение":                               "This movie or series is being followed",
+		"Не все видео и аудио из торрента есть в медиатеке":                        "Not all of the torrent’s video and audio is in the library",
+		"В торренте есть крупные файлы, которых нет в медиатеке":                   "The torrent has large files that aren’t in the library",
+		"Сериал ещё выходит":                                                       "The series is still coming out",
+		"Прямую загрузку нельзя отпустить":                                         "A direct download can’t be released",
+		"Отметка «Не отпускать» недоступна":                                        "“Don’t release” isn’t available",
+		"Торрент убран из списка, но медиатека не ответила: файлы отвяжутся позже": "The torrent is out of the list, but the library didn’t answer: its files will be unbound later",
 		// acquire: «Найти озвучку…»
 		"Озвучку можно найти только для фильма или сериала медиатеки":    "Voice-overs can be found only for a film or series of the library",
 		"Список озвучек устарел — найдите их ещё раз":                    "The list of voice-overs is out of date — search again",

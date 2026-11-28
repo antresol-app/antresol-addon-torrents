@@ -39,6 +39,9 @@ type fakeAcquire struct {
 	status  acquire.StreamStatus
 	failIH  string
 	promote string
+	// releasable is what Releasable answers; releaseErr what ReleaseNow does
+	releasable acquire.Releasable
+	releaseErr error
 }
 
 func newFakeAcquire() *fakeAcquire {
@@ -106,6 +109,18 @@ func (f *fakeAcquire) Promote(_ context.Context, ih string, force bool) (string,
 		return "", err
 	}
 	return f.promote, nil
+}
+func (f *fakeAcquire) SetKeepListed(_ context.Context, ih string, on bool) error {
+	return f.call(fmt.Sprintf("keep-listed on=%v", on), ih)
+}
+func (f *fakeAcquire) ReleaseNow(_ context.Context, ih string) error {
+	if err := f.call("release", ih); err != nil {
+		return err
+	}
+	return f.releaseErr
+}
+func (f *fakeAcquire) Releasable(context.Context) (acquire.Releasable, error) {
+	return f.releasable, nil
 }
 func (f *fakeAcquire) TorrentStatus(ih string, file int) (acquire.StreamStatus, error) {
 	if err := f.call(fmt.Sprintf("status file=%d", file), ih); err != nil {
@@ -261,6 +276,10 @@ var everyRoute = [][2]string{
 	{"POST", "/api/admin/torrents/aa/organize-force"},
 	{"POST", "/api/admin/torrents/aa/dismiss-note"},
 	{"POST", "/api/admin/torrents/aa/promote"},
+	{"POST", "/api/admin/torrents/aa/release"},
+	{"PUT", "/api/admin/torrents/aa/keep-listed"},
+	{"GET", "/api/admin/settings/release-after-download"},
+	{"PUT", "/api/admin/settings/release-after-download"},
 	{"DELETE", "/api/admin/torrents/aa?data=1"},
 	{"GET", "/api/admin/torrents/aa/status"},
 	{"GET", "/api/admin/engine"},
@@ -751,5 +770,81 @@ func TestSettings_LanguagesOfProfile(t *testing.T) {
 	e.profileLangs = nil
 	if g := e.get(&admin); g.Languages[0] != "ru" {
 		t.Fatalf("without «Языки» %v", g.Languages)
+	}
+}
+
+// «Отпускать торренты после загрузки»: off by default, with the count the
+// confirm shows; the toggle is stored; the no-seeding setting is not
+// touched.
+func TestReleaseAfterDownload_Setting(t *testing.T) {
+	e := newEnv(t, false, false)
+	e.acq.releasable = acquire.Releasable{Count: 3, Bytes: 5 << 30}
+	var got struct {
+		On         bool `json:"on"`
+		Releasable struct {
+			Count int   `json:"count"`
+			Bytes int64 `json:"bytes"`
+		} `json:"releasable"`
+	}
+	w := e.do("GET", "/api/admin/settings/release-after-download", "", &admin)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.On || got.Releasable.Count != 3 || got.Releasable.Bytes != 5<<30 {
+		t.Fatalf("default: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("PUT", "/api/admin/settings/release-after-download", `{"on":true}`, &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("on: %d %s", w.Code, w.Body)
+	}
+	if on, err := e.st.ReleaseAfterDownload(context.Background()); err != nil || !on {
+		t.Fatalf("stored %v %v", on, err)
+	}
+	if w := e.do("GET", "/api/admin/settings/release-after-download", "", &admin); json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.On {
+		t.Fatalf("after: %s", w.Body)
+	}
+	if w := e.do("PUT", "/api/admin/settings/release-after-download", `{"on":false}`, &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("off: %d %s", w.Code, w.Body)
+	}
+	if on, _ := e.st.ReleaseAfterDownload(context.Background()); on {
+		t.Fatal("still on")
+	}
+	for _, body := range []string{`{}`, `{"on":"yes"}`, `{nope`} {
+		if w := e.do("PUT", "/api/admin/settings/release-after-download", body, &admin); w.Code != 400 {
+			t.Errorf("%s: %d", body, w.Code)
+		}
+	}
+	if len(e.eng.noSeed) != 0 || e.eng.sawSeeding() {
+		t.Fatalf("the release setting reached no-seeding: %v", e.eng.noSeed)
+	}
+	// the general settings answer does not carry it (its own route does)
+	if g := e.get(&admin); g.NoSeeding {
+		t.Fatalf("view %+v", g)
+	}
+}
+
+// «Не отпускать» and «Отпустить сейчас» go to the service for the torrent
+// of the path; a refusal comes back with its message.
+func TestReleaseAfterDownload_TorrentRoutes(t *testing.T) {
+	e := newEnv(t, false, false)
+	if w := e.do("PUT", "/api/admin/torrents/bb/keep-listed", `{"on":true}`, &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("keep-listed: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("PUT", "/api/admin/torrents/bb/keep-listed", `{"on":false}`, &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("keep-listed off: %d %s", w.Code, w.Body)
+	}
+	for _, body := range []string{`{}`, `{"on":1}`, `nope`} {
+		if w := e.do("PUT", "/api/admin/torrents/bb/keep-listed", body, &admin); w.Code != 400 {
+			t.Errorf("%s: %d", body, w.Code)
+		}
+	}
+	if w := e.do("POST", "/api/admin/torrents/bb/release", "", &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("release: %d %s", w.Code, w.Body)
+	}
+	e.acq.releaseErr = acquire.ErrInvalid
+	// an error without a user message is ours: 500 (a service refusal
+	// carries its Russian message and the status of its kind)
+	if w := e.do("POST", "/api/admin/torrents/bb/release", "", &admin); w.Code != http.StatusInternalServerError {
+		t.Fatalf("a bare refusal: %d %s", w.Code, w.Body)
+	}
+	want := "keep-listed on=true bb,keep-listed on=false bb,release bb,release bb"
+	if got := strings.Join(e.acq.calls, ","); got != want {
+		t.Fatalf("calls %s, want %s", got, want)
 	}
 }
