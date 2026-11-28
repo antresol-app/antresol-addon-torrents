@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -176,6 +177,13 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 		EbooksDir: roots.Ebooks, AudiobooksDir: roots.Audiobooks, ComicsDir: roots.Comics,
 		MusicBrainz: mbCat, OpenLibrary: olCat, Wikidata: wdCat, Images: coreadapt.Images{C: client},
 		StreamCacheBytes: cache,
+		LibraryFolders:   libraryFolders(info),
+		// asked again before a release deletes anything: a folder the core
+		// got since start is a library folder too
+		LibraryFoldersNow: func(ctx context.Context) ([]string, error) {
+			i, err := client.Info(ctx)
+			return libraryFolders(i), err
+		},
 	})
 	s := &Services{
 		Engine: eng, Sources: sources, Acq: acq, Bus: bus, Settings: settings, Client: client,
@@ -240,6 +248,17 @@ func (s *Services) buildTracking(tm follow.TMDB, client *addonkit.Client) {
 	s.kicks = newFollowKicks(track, func() time.Duration { return orDefault(s.KickRetryEvery, kickRetryEvery) }, s.log)
 	s.Follows.OnFollowed = s.kicks.Followed
 	s.Loops = append(s.Loops, s.Follows.Run, func(ctx context.Context) { s.kicks.Run(ctx) })
+}
+
+// libraryFolders are every library folder of /info, all kinds, with each
+// kind's first folder (LibraryRoots) among them.
+func libraryFolders(info addonkit.Info) []string {
+	r := info.LibraryRoots
+	out := []string{r.Movies, r.Series, r.Music, r.Ebooks, r.Audiobooks, r.Comics}
+	for _, fs := range info.LibraryFolders {
+		out = append(out, fs...)
+	}
+	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
 }
 
 // releasePolicy is what «Отпускать торренты после загрузки» asks of the

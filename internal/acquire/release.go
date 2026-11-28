@@ -213,7 +213,7 @@ func (s *Service) ReleaseNow(ctx context.Context, ih string) error {
 // unbinding does: a failed one is kept in the database for the next sweep.
 func (s *Service) releaseOne(ctx context.Context, ih string) error {
 	ih = strings.ToLower(ih)
-	if s.dataInLibrary(ih) {
+	if s.dataInLibrary(ctx, ih) {
 		err := s.removeWith(ctx, ih, func() error { return s.o.Engine.Remove(ctx, ih, false) })
 		if err == nil {
 			s.removed(ih)
@@ -233,12 +233,25 @@ func (s *Service) releaseOne(ctx context.Context, ih string) error {
 	return nil
 }
 
-// libraryRoots are the folders the library lives in.
-func (s *Service) libraryRoots() []string {
+// libraryRoots are the folders the library lives in: every folder the core
+// published at start, the ones it publishes now (when it can be asked) and
+// the kinds' own folders.
+func (s *Service) libraryRoots(ctx context.Context) []string {
 	var out []string
-	for _, r := range []string{s.o.MoviesDir, s.o.SeriesDir, s.o.MusicDir, s.o.EbooksDir, s.o.AudiobooksDir, s.o.ComicsDir} {
-		if r != "" {
-			out = append(out, r)
+	add := func(rs ...string) {
+		for _, r := range rs {
+			if r != "" {
+				out = append(out, r)
+			}
+		}
+	}
+	add(s.o.MoviesDir, s.o.SeriesDir, s.o.MusicDir, s.o.EbooksDir, s.o.AudiobooksDir, s.o.ComicsDir)
+	add(s.o.LibraryFolders...)
+	if s.o.LibraryFoldersNow != nil {
+		if now, err := s.o.LibraryFoldersNow(ctx); err != nil {
+			s.log.Warn("library folders", "err", err)
+		} else {
+			add(now...)
 		}
 	}
 	return out
@@ -247,8 +260,8 @@ func (s *Service) libraryRoots() []string {
 // dataInLibrary: the torrent's data is inside a library root (or holds one),
 // by any spelling of the paths (symlinked folders, Unicode forms); when in
 // doubt, yes.
-func (s *Service) dataInLibrary(ih string) bool {
-	roots := s.libraryRoots()
+func (s *Service) dataInLibrary(ctx context.Context, ih string) bool {
+	roots := s.libraryRoots(ctx)
 	if len(roots) == 0 {
 		return false
 	}

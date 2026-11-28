@@ -601,16 +601,34 @@ func TestReleaseKeepsLibraryFile(t *testing.T) {
 // list and nothing is deleted: not the video, and not what lies beside it
 // (subtitles, .nfo, cover) that the library plays but has no row for.
 func TestReleaseInPlaceDeletesNothing(t *testing.T) {
-	for _, manual := range []bool{false, true} {
-		name := "sweep"
-		if manual {
-			name = "manual"
+	// the kind's default folder, an extra folder of the same kind the core
+	// published at start (Options.LibraryFolders), and one it published only
+	// since (Options.LibraryFoldersNow)
+	for _, where := range []string{"default folder", "extra folder", "folder found at release"} {
+		for _, manual := range []bool{false, true} {
+			t.Run(where+"/"+map[bool]string{false: "sweep", true: "manual"}[manual], func(t *testing.T) {
+				testReleaseInPlace(t, where, manual)
+			})
 		}
-		t.Run(name, func(t *testing.T) {
+	}
+}
+
+func testReleaseInPlace(t *testing.T, where string, manual bool) {
+	{
+		{
 			ctx := context.Background()
 			m := newRealMusic(t)
 			movies := filepath.Join(m.root, "media/movies")
-			m.svc.o.MoviesDir = movies
+			switch where {
+			case "default folder":
+				m.svc.o.MoviesDir = movies
+			case "extra folder":
+				m.svc.o.MoviesDir = filepath.Join(m.root, "media/movies-main")
+				m.svc.o.LibraryFolders = []string{filepath.Join(m.root, "media/movies-main"), movies}
+			default:
+				m.svc.o.MoviesDir = filepath.Join(m.root, "media/movies-main")
+				m.svc.o.LibraryFoldersNow = func(context.Context) ([]string, error) { return []string{movies}, nil }
+			}
 			dir := filepath.Join(movies, "Матрица (1999)")
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
@@ -669,6 +687,6 @@ func TestReleaseInPlaceDeletesNothing(t *testing.T) {
 			if got := m.repo.Unbound; len(got) != 1 || got[0] != ih {
 				t.Fatalf("unbound %v", got)
 			}
-		})
+		}
 	}
 }

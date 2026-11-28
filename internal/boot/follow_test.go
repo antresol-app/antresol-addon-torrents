@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -332,5 +333,23 @@ func TestBuild_ReleasePolicy(t *testing.T) {
 	defer s2.Acq.Close()
 	if on, err := s2.releasePolicy(coreadapt.Tracking{C: s2.Client}).Following(ctx, "series", 126308); err != nil || on {
 		t.Fatalf("following %v %v without follows", on, err)
+	}
+}
+
+// libraryFolders: every folder of /info, the kinds' own ones among them,
+// none empty.
+func TestLibraryFolders(t *testing.T) {
+	info := addonkit.Info{
+		LibraryRoots:   addonkit.LibraryRoots{Movies: "/m/movies", Series: "/m/series"},
+		LibraryFolders: map[string][]string{"movies": {"/m/movies", "/n/movies2"}, "music": {"/m/music"}},
+	}
+	got := libraryFolders(info)
+	for _, want := range []string{"/m/movies", "/m/series", "/n/movies2", "/m/music"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s missing from %v", want, got)
+		}
+	}
+	if slices.Contains(got, "") {
+		t.Errorf("an empty folder in %v", got)
 	}
 }

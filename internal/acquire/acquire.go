@@ -147,14 +147,22 @@ type Options struct {
 
 	// downloads go to TorrentsDir/movies, series, music, books, audiobooks
 	// and comics
-	TorrentsDir      string
-	MoviesDir        string
-	SeriesDir        string
-	MusicDir         string
-	EbooksDir        string
-	AudiobooksDir    string
-	ComicsDir        string
-	StreamCacheBytes int64
+	TorrentsDir   string
+	MoviesDir     string
+	SeriesDir     string
+	MusicDir      string
+	EbooksDir     string
+	AudiobooksDir string
+	ComicsDir     string
+	// LibraryFolders are every library folder the core publishes
+	// (Info.LibraryFolders, all kinds); the Dirs above are only each
+	// kind's first, where this service adds. LibraryFoldersNow (optional)
+	// reads them from the core again: the release asks it before deleting
+	// anything, so a folder added since start is known too (the snapshot
+	// is used when it fails).
+	LibraryFolders    []string
+	LibraryFoldersNow func(ctx context.Context) ([]string, error)
+	StreamCacheBytes  int64
 	// MusicBrainz and OpenLibrary are the catalogs of DiscoverMedia; nil
 	// (VAULT_*_BASEURL=off) means ErrUnavailable.
 	MusicBrainz MusicBrainz
