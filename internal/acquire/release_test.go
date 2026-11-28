@@ -128,6 +128,14 @@ func (f *relFx) status(t *testing.T, fn func(s *torrent.Status)) {
 	f.e.eng.st[f.ih] = s
 }
 
+// otherFile adds a small selected file of the torrent that the library does
+// not have.
+func (f *relFx) otherFile(t *testing.T, name string) {
+	t.Helper()
+	p := writeFile(t, filepath.Dir(f.video), name, "another download")
+	f.h.files = append(f.h.files, torrent.FileInfo{Index: len(f.h.files), Path: "x/" + name, FullPath: p, Size: 16, Progress: 1, Selected: true})
+}
+
 // bigFile adds a selected file of size bytes (a sparse file) to the torrent.
 func (f *relFx) bigFile(t *testing.T, name string, size int64, selected bool) string {
 	t.Helper()
@@ -192,6 +200,12 @@ func TestReleaseRules(t *testing.T) {
 			p := writeFile(t, filepath.Dir(f.video), "Матрица.rus.mka", "voice")
 			f.h.files = append(f.h.files, torrent.FileInfo{Index: 2, Path: "x/Матрица.rus.mka", FullPath: p, Size: 5, Progress: 1, Selected: true})
 		}}, false},
+		{relCase{"book not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Книга.epub") }}, false},
+		{relCase{"zipped fb2 not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Книга.fb2.zip") }}, false},
+		{relCase{"pdf not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Книга.pdf") }}, false},
+		{relCase{"djvu not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Книга.djvu") }}, false},
+		{relCase{"comic not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Том 2.cbz") }}, false},
+		{relCase{"comic rar not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Том 3.cbr") }}, false},
 		{relCase{"library file is another file of the same name", "not_in_library", func(t *testing.T, f *relFx) {
 			// a copy, not a link: the library has no file of the torrent's
 			other := filepath.Join(f.e.root, "media/movies", "Другое (2000)", "Другое (2000).mkv")

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/comics"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
 	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
@@ -500,11 +501,15 @@ func releaseFiles(files []torrent.FileInfo, lib libFiles) string {
 	return ""
 }
 
-// releaseAudio are audio files of a release the library's scanners do not
-// index as music (the external tracks of a film).
-var releaseAudio = map[string]bool{".mka": true, ".ac3": true, ".eac3": true, ".dts": true, ".thd": true}
+// releaseOther are extensions of a release's media that none of the
+// library scanners' lists has: external audio tracks of a film, and DjVu
+// books (downloaded, but not indexed).
+var releaseOther = map[string]bool{".mka": true, ".ac3": true, ".eac3": true, ".dts": true, ".thd": true, ".djvu": true}
 
-// releaseMedia: the file is video or audio, which the library must have.
+// releaseMedia: the file is what the library holds as content (video,
+// music, audiobook, book or comic) and must be the library's before the
+// torrent goes: the scanners' own lists, plus releaseOther.
 func releaseMedia(p string) bool {
-	return organize.IsVideo(p) || library.IsMusicFile(p) || library.IsAudiobookFile(p) || releaseAudio[strings.ToLower(filepath.Ext(p))]
+	return organize.IsVideo(p) || library.IsMusicFile(p) || library.IsAudiobookFile(p) || library.IsBookFile(p) ||
+		comics.IsArchive(p) || releaseOther[strings.ToLower(filepath.Ext(p))]
 }
