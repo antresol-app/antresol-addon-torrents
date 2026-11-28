@@ -18,6 +18,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
+	"github.com/antresol-app/antresol/addonkit"
 )
 
 const relIH = "cccccccccccccccccccccccccccccccccccccccc"
@@ -106,6 +107,16 @@ func (f *relFx) acq(t *testing.T, kind string, tmdb int, organized bool) {
 		f.ih, kind, tmdb); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// pendingUnbinds counts the unbinds waiting in the database.
+func (f *relFx) pendingUnbinds(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := f.e.svc.o.DB.QueryRow(`SELECT COUNT(*) FROM pending_unbinds`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func (f *relFx) status(t *testing.T, fn func(s *torrent.Status)) {
@@ -344,8 +355,9 @@ func TestManualReleaseOverridesSeries(t *testing.T) {
 	}
 }
 
-// A release whose unbinding fails (the core unreachable) is retried by
-// the next sweep; the torrent is gone from the list meanwhile.
+// A release whose unbinding fails (the core unreachable) is kept in the
+// database and retried by the next sweep; the torrent is gone from the
+// list meanwhile.
 func TestReleaseRetriesUnbind(t *testing.T) {
 	ctx := context.Background()
 	f := newRelFx(t)
@@ -356,18 +368,95 @@ func TestReleaseRetriesUnbind(t *testing.T) {
 	if !f.e.eng.removed[f.ih] {
 		t.Fatal("the torrent is still listed")
 	}
+	if n := f.pendingUnbinds(t); n != 1 {
+		t.Fatalf("%d pending unbinds in the database, want 1", n)
+	}
 	f.e.svc.ReleaseSweep(ctx)
-	if len(f.e.lib.Library.Unbound) != 0 {
-		t.Fatal("unbound while the core fails")
+	if len(f.e.lib.Library.Unbound) != 0 || f.pendingUnbinds(t) != 1 {
+		t.Fatal("unbound, or forgotten, while the core fails")
 	}
 	f.e.lib.Library.UnbindErr = nil
 	f.e.svc.ReleaseSweep(ctx) // the setting is on
 	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != f.ih {
 		t.Fatalf("unbound %v", got)
 	}
+	if f.pendingUnbinds(t) != 0 {
+		t.Fatal("the unbind is still pending")
+	}
 	f.e.svc.ReleaseSweep(ctx)
 	if len(f.e.lib.Library.Unbound) != 1 {
 		t.Fatalf("unbound again: %v", f.e.lib.Library.Unbound)
+	}
+}
+
+// A pending unbind survives a restart (it is a row, not memory): a new
+// service over the same database finishes it, setting off or not.
+func TestReleasePendingUnbindSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	f.e.lib.Library.UnbindErr = errBoom
+	f.e.svc.ReleaseNow(ctx, f.ih)
+	f.e.lib.Library.UnbindErr = nil
+	again := New(Options{DB: f.e.svc.o.DB, Engine: f.e.eng, Library: f.e.lib, Disk: f.e.disk})
+	defer again.Close()
+	again.ReleaseSweep(ctx) // no policy: nothing is released, the pending unbind is finished
+	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != f.ih {
+		t.Fatalf("unbound %v", got)
+	}
+}
+
+// The admin re-adds a torrent whose unbind failed: the new torrent's files
+// carry the ref, so the pending unbind is dropped, never run.
+func TestReleaseReaddedTorrentKeepsItsRef(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	f.e.lib.Library.UnbindErr = errBoom
+	f.e.svc.ReleaseNow(ctx, f.ih)
+	f.e.lib.Library.UnbindErr = nil
+	// the same torrent comes back, finished, its files bound again
+	now := time.Now()
+	f.e.eng.put(torrent.Status{InfoHash: f.ih, Mode: torrent.ModeDownload, Status: torrent.StatusDownloading, CompletedAt: &now, SaveDir: "/t"})
+	f.e.lib.Library.Refs = map[string][]string{f.ih: {f.lib}}
+	f.pol.on = false
+	f.e.svc.ReleaseSweep(ctx)
+	if len(f.e.lib.Library.Unbound) != 0 || len(f.e.lib.Library.Refs[f.ih]) != 1 {
+		t.Fatalf("the re-added torrent lost its ref: unbound %v", f.e.lib.Library.Unbound)
+	}
+	if f.pendingUnbinds(t) != 0 {
+		t.Fatal("the stale pending unbind is still there")
+	}
+}
+
+// errRefs is a library whose RefFiles fails for one ref.
+type errRefs struct {
+	*fakeLib
+	bad string
+}
+
+func (l errRefs) RefFiles(ctx context.Context, ref string) ([]addonkit.RefFile, error) {
+	if ref == l.bad {
+		return nil, errBoom
+	}
+	return l.fakeLib.RefFiles(ctx, ref)
+}
+
+// A torrent whose check fails is not releasable and counted apart; it never
+// fails the count of the others (so the settings answer, and the toggle,
+// always work), and the sweep goes on past it.
+func TestReleaseCheckErrorNeverFailsTheCount(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	// a second finished movie torrent, whose library check fails
+	const bad = "dddddddddddddddddddddddddddddddddddddddd"
+	now := time.Now()
+	f.e.eng.put(torrent.Status{InfoHash: bad, Mode: torrent.ModeDownload, Status: torrent.StatusSeeding, CompletedAt: &now, Size: 9})
+	f.e.svc.o.Library = errRefs{f.e.lib, bad}
+	c, err := f.e.svc.Releasable(ctx)
+	if err != nil || c.Count != 1 || c.Bytes != 21 || c.Unchecked != 1 {
+		t.Fatalf("releasable %+v %v", c, err)
+	}
+	if n := f.e.svc.ReleaseSweep(ctx); n != 1 || !f.e.eng.removed[f.ih] || f.e.eng.removed[bad] {
+		t.Fatalf("sweep released %d", n)
 	}
 }
 
@@ -505,5 +594,81 @@ func TestReleaseKeepsLibraryFile(t *testing.T) {
 	}
 	if got := r.repo.Unbound; len(got) != 1 || got[0] != r.ih {
 		t.Fatalf("UnbindRef calls %v, want [%s]", got, r.ih)
+	}
+}
+
+// A torrent seeded in place inside a library folder is released from the
+// list and nothing is deleted: not the video, and not what lies beside it
+// (subtitles, .nfo, cover) that the library plays but has no row for.
+func TestReleaseInPlaceDeletesNothing(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		name := "sweep"
+		if manual {
+			name = "manual"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			m := newRealMusic(t)
+			movies := filepath.Join(m.root, "media/movies")
+			m.svc.o.MoviesDir = movies
+			dir := filepath.Join(movies, "Матрица (1999)")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			names := []string{"Матрица (1999).mkv", "Матрица (1999).ru.srt", "Матрица (1999).nfo", "poster.jpg"}
+			for _, n := range names {
+				b := make([]byte, 32<<10)
+				rand.Read(b)
+				if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			info := metainfo.Info{PieceLength: 16 << 10}
+			if err := info.BuildFromFilePath(dir); err != nil {
+				t.Fatal(err)
+			}
+			ib, _ := bencode.Marshal(info)
+			mi := metainfo.MetaInfo{InfoBytes: ib}
+			var buf bytes.Buffer
+			mi.Write(&buf)
+			ih := mi.HashInfoBytes().HexString()
+			if _, err := m.eng.AddTorrentFile(ctx, buf.Bytes(), torrent.AddOptions{Mode: torrent.ModeSeed, SaveDir: movies}); err != nil {
+				t.Fatal(err)
+			}
+			video := filepath.Join(dir, names[0])
+			m.repo.Files = []library.File{{ID: 1, Path: video}}
+			m.repo.Refs = map[string][]string{ih: {video}}
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				if h, ok := m.eng.Get(ih); ok {
+					if st := h.Status(); st.Status == torrent.StatusSeeding && st.CompletedAt != nil {
+						break
+					}
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the torrent never finished")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			m.svc.SetReleasePolicy((&relPolicy{on: true}).policy())
+			if manual {
+				if err := m.svc.ReleaseNow(ctx, ih); err != nil {
+					t.Fatal(err)
+				}
+			} else if n := m.svc.ReleaseSweep(ctx); n != 1 {
+				t.Fatalf("released %d", n)
+			}
+			if _, ok := m.eng.Get(ih); ok {
+				t.Fatal("the torrent is still in the engine")
+			}
+			for _, n := range names {
+				if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+					t.Fatalf("%s was deleted by the release: %v", n, err)
+				}
+			}
+			if got := m.repo.Unbound; len(got) != 1 || got[0] != ih {
+				t.Fatalf("unbound %v", got)
+			}
+		})
 	}
 }

@@ -90,9 +90,6 @@ func (s *Service) SetReleasePolicy(p ReleasePolicy) { s.releasePolicy.Store(&p) 
 // releaseState is the service's release bookkeeping.
 type releaseState struct {
 	sweep sync.Mutex // one sweep or manual release at a time
-	// unbind: released torrents whose ref the core could not be asked to
-	// drop yet (retried by the next sweep); guarded by sweep.
-	unbind map[string]bool
 }
 
 // keepLister is implemented by *torrent.Engine.
@@ -118,16 +115,23 @@ func (s *Service) SetKeepListed(ctx context.Context, ih string, on bool) error {
 type Releasable struct {
 	Count int   `json:"count"`
 	Bytes int64 `json:"bytes"`
+	// Unchecked: torrents whose check failed (the library or the core did
+	// not answer); they are not counted and the release leaves them.
+	Unchecked int `json:"unchecked,omitempty"`
 }
 
 // Releasable counts the torrents the automatic release would take, the
-// setting aside.
+// setting aside. A torrent whose check fails is not releasable (logged and
+// counted in Unchecked): the answer, and the setting's toggle that shows
+// it, never depend on one torrent being readable.
 func (s *Service) Releasable(ctx context.Context) (Releasable, error) {
 	var out Releasable
 	for _, st := range s.o.Engine.List() {
 		reason, err := s.releaseReason(ctx, st.InfoHash, false)
 		if err != nil {
-			return Releasable{}, err
+			s.log.Warn("release rules", "infohash", st.InfoHash, "err", err)
+			out.Unchecked++
+			continue
 		}
 		if reason == "" {
 			out.Count++
@@ -199,32 +203,110 @@ func (s *Service) ReleaseNow(ctx context.Context, ih string) error {
 	return s.releaseOne(ctx, ih)
 }
 
-// releaseOne removes the torrent with its own files (the library's stay)
-// and asks the core to unbind its ref. The torrent is gone from the list
-// once Remove returned, whatever the unbinding does: a failed one is
-// remembered for the next sweep.
+// releaseOne removes the torrent from the list and asks the core to unbind
+// its ref. What goes from the disk: the torrent's own files, but never a
+// library file (libraryKeep) and never anything inside a library folder: a
+// torrent whose data lies in a library root (seeded in place) is only
+// dropped from the list, its folder left as it is, since the library plays
+// files there that it has no row for (subtitles, .nfo, covers). The
+// torrent is gone from the list once Remove returned, whatever the
+// unbinding does: a failed one is kept in the database for the next sweep.
 func (s *Service) releaseOne(ctx context.Context, ih string) error {
 	ih = strings.ToLower(ih)
-	if err := s.Remove(ctx, ih, true); err != nil {
+	if s.dataInLibrary(ih) {
+		err := s.removeWith(ctx, ih, func() error { return s.o.Engine.Remove(ctx, ih, false) })
+		if err == nil {
+			s.removed(ih)
+		}
+		if err != nil {
+			return err
+		}
+	} else if err := s.Remove(ctx, ih, true); err != nil {
 		return err
 	}
 	if err := s.o.Library.UnbindRef(ctx, ih); err != nil {
-		if s.rel.unbind == nil {
-			s.rel.unbind = map[string]bool{}
+		if _, derr := s.o.DB.ExecContext(ctx, `INSERT OR IGNORE INTO pending_unbinds (infohash) VALUES (?)`, ih); derr != nil {
+			s.log.Error("remember a pending unbind", "infohash", ih, "err", derr)
 		}
-		s.rel.unbind[ih] = true
 		return wrapErr(ErrUnavailable, "Торрент убран из списка, но медиатека не ответила: файлы отвяжутся позже", err)
 	}
 	return nil
 }
 
-func (s *Service) retryUnbinds(ctx context.Context) {
-	for ih := range s.rel.unbind {
-		if err := s.o.Library.UnbindRef(ctx, ih); err != nil {
-			s.log.Warn("unbind a released torrent", "infohash", ih, "err", err)
-			continue
+// libraryRoots are the folders the library lives in.
+func (s *Service) libraryRoots() []string {
+	var out []string
+	for _, r := range []string{s.o.MoviesDir, s.o.SeriesDir, s.o.MusicDir, s.o.EbooksDir, s.o.AudiobooksDir, s.o.ComicsDir} {
+		if r != "" {
+			out = append(out, r)
 		}
-		delete(s.rel.unbind, ih)
+	}
+	return out
+}
+
+// dataInLibrary: the torrent's data is inside a library root (or holds one),
+// by any spelling of the paths (symlinked folders, Unicode forms); when in
+// doubt, yes.
+func (s *Service) dataInLibrary(ih string) bool {
+	roots := s.libraryRoots()
+	if len(roots) == 0 {
+		return false
+	}
+	c := newKeepCheck("")
+	var paths []string
+	if dk, ok := s.o.Engine.(dataKeeper); ok {
+		if root, ok := dk.DataRoot(ih); ok {
+			paths = append(paths, root)
+		}
+	}
+	if h, ok := s.o.Engine.Get(ih); ok {
+		for _, f := range h.Files() {
+			if f.Selected {
+				paths = append(paths, f.FullPath)
+			}
+		}
+	}
+	for _, p := range paths {
+		for _, ps := range c.spellings(p) {
+			for _, r := range roots {
+				for _, rs := range c.spellings(r) {
+					if ps == rs || strings.HasPrefix(ps, rs+string(filepath.Separator)) || strings.HasPrefix(rs, ps+string(filepath.Separator)) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// retryUnbinds finishes the unbinds an earlier release could not. A torrent
+// with that infohash in the list again (the admin added it back) has its
+// own files bound to the ref: the entry is dropped, never run.
+func (s *Service) retryUnbinds(ctx context.Context) {
+	rows, err := s.o.DB.QueryContext(ctx, `SELECT infohash FROM pending_unbinds`)
+	if err != nil {
+		s.log.Warn("pending unbinds", "err", err)
+		return
+	}
+	var pending []string
+	for rows.Next() {
+		var ih string
+		if rows.Scan(&ih) == nil {
+			pending = append(pending, ih)
+		}
+	}
+	rows.Close()
+	for _, ih := range pending {
+		if _, listed := s.o.Engine.Get(ih); !listed {
+			if err := s.o.Library.UnbindRef(ctx, ih); err != nil {
+				s.log.Warn("unbind a released torrent", "infohash", ih, "err", err)
+				continue
+			}
+		}
+		if _, err := s.o.DB.ExecContext(ctx, `DELETE FROM pending_unbinds WHERE infohash=?`, ih); err != nil {
+			s.log.Warn("forget a pending unbind", "infohash", ih, "err", err)
+		}
 	}
 }
 

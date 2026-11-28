@@ -42,6 +42,7 @@ type fakeAcquire struct {
 	// releasable is what Releasable answers; releaseErr what ReleaseNow does
 	releasable acquire.Releasable
 	releaseErr error
+	countErr   error // what Releasable fails with
 }
 
 func newFakeAcquire() *fakeAcquire {
@@ -120,7 +121,7 @@ func (f *fakeAcquire) ReleaseNow(_ context.Context, ih string) error {
 	return f.releaseErr
 }
 func (f *fakeAcquire) Releasable(context.Context) (acquire.Releasable, error) {
-	return f.releasable, nil
+	return f.releasable, f.countErr
 }
 func (f *fakeAcquire) TorrentStatus(ih string, file int) (acquire.StreamStatus, error) {
 	if err := f.call(fmt.Sprintf("status file=%d", file), ih); err != nil {
@@ -846,5 +847,22 @@ func TestReleaseAfterDownload_TorrentRoutes(t *testing.T) {
 	want := "keep-listed on=true bb,keep-listed on=false bb,release bb,release bb"
 	if got := strings.Join(e.acq.calls, ","); got != want {
 		t.Fatalf("calls %s, want %s", got, want)
+	}
+}
+
+// The count failing never takes the setting with it: the answer is there
+// (count 0) and the toggle can be saved.
+func TestReleaseAfterDownload_CountFailureKeepsSetting(t *testing.T) {
+	e := newEnv(t, false, false)
+	e.acq.countErr = errors.New("boom")
+	var got struct {
+		On bool `json:"on"`
+	}
+	if w := e.do("PUT", "/api/admin/settings/release-after-download", `{"on":true}`, &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("put: %d %s", w.Code, w.Body)
+	}
+	w := e.do("GET", "/api/admin/settings/release-after-download", "", &admin)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.On {
+		t.Fatalf("get: %d %s", w.Code, w.Body)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/boot"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/lang"
@@ -340,10 +341,11 @@ func (s *settings) getRelease(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalErr(w, r, "admin", "release setting", err)
 		return
 	}
+	// the count is advisory: never a reason to refuse the setting itself
 	n, err := s.Acquire.Releasable(r.Context())
 	if err != nil {
-		httpx.InternalErr(w, r, "admin", "releasable", err)
-		return
+		log.Printf("admin: releasable: %v", err)
+		n = acquire.Releasable{}
 	}
 	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"on": on, "releasable": n})
 }

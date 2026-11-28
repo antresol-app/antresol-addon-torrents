@@ -91,6 +91,13 @@ func TestStore_MigratesFresh(t *testing.T) {
 	if err := d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('torrents') WHERE name='keep_listed' AND "notnull"=1 AND dflt_value='0'`).Scan(&keep); err != nil || keep != 1 {
 		t.Fatalf("column torrents.keep_listed (NOT NULL DEFAULT 0): %d %v", keep, err)
 	}
+	// 0018: released torrents whose ref is still to be unbound, one row each
+	if _, err := d.Exec(`INSERT INTO pending_unbinds (infohash) VALUES ('ab')`); err != nil {
+		t.Fatalf("pending unbind: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO pending_unbinds (infohash) VALUES ('ab')`); err == nil {
+		t.Fatal("one pending unbind per infohash")
+	}
 	var fk int
 	if err := d.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys %d %v", fk, err)
