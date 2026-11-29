@@ -1,5 +1,5 @@
 # Every push to main and every pull request: vet, the tests, and the release's
-# archives built on the core's main. Nothing is published.
+# archives built on the core the manifest's minCore names. Nothing is published.
 name: ci
 
 on:
@@ -14,14 +14,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # the archives' file times (make's touch -t) are local time
+      TZ: UTC
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # the addon SDK (web/addon-sdk) of the core, and the files tools/corecopy.sh copies
+      - id: manifest
+        run: |
+          min=$(sed -n 's/^ *"minCore": *"\([^"]*\)".*/\1/p' antresol-addon.json | head -n 1)
+          test -n "$min"
+          echo "minCore=$min" >>"$GITHUB_OUTPUT"
+      # the addon SDK (web/addon-sdk) of the core, and the files tools/corecopy.sh
+      # copies: the core the addon is built on, the manifest's minCore (as release.yml)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: antresol-app/antresol
+          ref: refs/tags/v${{ steps.manifest.outputs.minCore }}
           path: antresol-core
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
