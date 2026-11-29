@@ -40,13 +40,17 @@ jobs:
             echo "tag $GITHUB_REF_NAME is not v$ver (antresol-addon.json)" >&2
             exit 1
           }
-      # the addon SDK (web/addon-sdk) of the core, and the files tools/corecopy.sh copies
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: antresol-app/antresol
-          ref: refs/tags/v${{ steps.manifest.outputs.minCore }}
-          path: antresol-core
-          persist-credentials: false
+      # The core the addon is built on, the manifest's minCore: its web/addon-sdk
+      # (the SDK) and the files tools/corecopy.sh checks. It lives outside the
+      # addon's tree ($RUNNER_TEMP): the tests that walk the tree (internal/strings,
+      # the guards) would read its files as the addon's.
+      - id: core
+        env:
+          MIN_CORE: ${{ steps.manifest.outputs.minCore }}
+        run: |
+          git clone --quiet --depth 1 --branch "v$MIN_CORE" https://github.com/antresol-app/antresol.git "$RUNNER_TEMP/antresol-core"
+          echo "ANTRESOL_CORE=$RUNNER_TEMP/antresol-core" >>"$GITHUB_ENV"
+          echo "node=$(tr -d '[:space:]' <"$RUNNER_TEMP/antresol-core/.nvmrc")" >>"$GITHUB_OUTPUT"
       - run: test -s NOTES.md
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -54,10 +58,10 @@ jobs:
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: antresol-core/.nvmrc
-      - run: npm --prefix antresol-core/web ci --ignore-scripts
-      - run: make test ANTRESOL_CORE=antresol-core
-      - run: make build ANTRESOL_CORE=antresol-core TAG="$GITHUB_REF_NAME"
+          node-version: ${{ steps.core.outputs.node }}
+      - run: npm --prefix "$ANTRESOL_CORE/web" ci --ignore-scripts
+      - run: make test
+      - run: make build TAG="$GITHUB_REF_NAME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
