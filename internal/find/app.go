@@ -27,6 +27,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
@@ -59,6 +61,13 @@ type AppDeps struct {
 	// Seasons are a series' seasons with their episode counts (specials
 	// left out).
 	Seasons func(ctx context.Context, tmdbID int) ([]tmdb.SeasonCount, error)
+	// Have are the episodes the library has, [season, episode]
+	// (coreadapt.Library.HaveEpisodes); «Все сезоны» leaves a complete
+	// season alone. nil: the library is not asked.
+	Have func(ctx context.Context, tmdbID int64) (map[[2]int]bool, error)
+	// Go runs the background work «Все сезоны» hands over (nil: a
+	// goroutine; tests run it by hand).
+	Go func(func())
 	// PlayPinned streams the title's pinned release as the profile
 	// (followapi.Deps.PlayPinned); found false: there is none. nil: the
 	// server's own pick always.
@@ -71,7 +80,7 @@ type AppDeps struct {
 
 // RegisterApp adds the app routes to mux (the profiles' /api/ routes).
 func RegisterApp(mux *http.ServeMux, d AppDeps) {
-	h := &appHandlers{handlers: handlers{d.Deps}, d: d}
+	h := &appHandlers{handlers: handlers{d.Deps}, d: d, searching: map[int]bool{}}
 	mux.Handle("GET /api/app", httpx.Adults(h.offered(h.info)))
 	mux.Handle("GET /api/app/search", httpx.Adults(h.offered(h.search)))
 	mux.Handle("POST /api/app/step", httpx.Adults(h.offered(h.step)))
@@ -85,6 +94,9 @@ func RegisterApp(mux *http.ServeMux, d AppDeps) {
 type appHandlers struct {
 	handlers
 	d AppDeps
+	// searching: the series whose «Все сезоны» runs (one at a time each)
+	mu        sync.Mutex
+	searching map[int]bool
 }
 
 // offered answers 404 while there is nothing to offer: no TMDB, or no
@@ -206,6 +218,8 @@ type appRef struct {
 	Q   string `json:"q,omitempty"`
 	L   string `json:"l,omitempty"`
 	Src int64  `json:"src,omitempty"`
+	// A: all the seasons of a series («Скачать»): S stays 0, E too
+	A bool `json:"a,omitempty"`
 }
 
 // maxRef bounds a ref (a magnet link is a few hundred bytes).
@@ -240,7 +254,7 @@ func parseRef(s string) (ref *appRef, ok bool) {
 	default:
 		return nil, false
 	}
-	if a.S < 0 || a.E < 0 || a.S > 10_000 || a.E > 100_000 || !qualityOK(a.Q) || a.Src < 0 {
+	if a.S < 0 || a.E < 0 || a.S > 10_000 || a.E > 100_000 || !qualityOK(a.Q) || a.Src < 0 || (a.A && (a.S != 0 || a.E != 0)) {
 		return nil, false
 	}
 	return &a, true
@@ -282,6 +296,10 @@ func (h *appHandlers) readCall(w http.ResponseWriter, r *http.Request) (appCall,
 		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
 		return in, nil, false
 	}
+	if ref != nil && ref.A && (in.Way != wayKeep || in.Kind != acquire.KindSeries) {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос") // «Все сезоны» is a download of a series
+		return in, nil, false
+	}
 	return in, ref, true
 }
 
@@ -313,7 +331,9 @@ func (h *appHandlers) step(w http.ResponseWriter, r *http.Request) {
 	}
 	series := in.Kind == acquire.KindSeries
 	season, episode, quality, chosen := in.Season, in.Episode, "", false
+	all := false // «Все сезоны»
 	if ref != nil {
+		all = ref.A
 		switch ref.K {
 		case refSeason:
 			season, episode = ref.S, 0
@@ -329,7 +349,7 @@ func (h *appHandlers) step(w http.ResponseWriter, r *http.Request) {
 	if in.Way == wayKeep {
 		episode = 0 // a download is of a season
 	}
-	if series && season == 0 {
+	if series && season == 0 && !all {
 		h.seasonStep(w, r, in)
 		return
 	}
@@ -338,10 +358,10 @@ func (h *appHandlers) step(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Way == wayKeep && !chosen {
-		h.qualityStep(w, r, season)
+		h.qualityStep(w, r, season, all)
 		return
 	}
-	h.releaseStep(w, r, in, season, episode, quality)
+	h.releaseStep(w, r, in, season, episode, quality, all)
 }
 
 // seasonsOf are the series' seasons; false: the error is written.
@@ -362,7 +382,12 @@ func (h *appHandlers) seasonStep(w http.ResponseWriter, r *http.Request, in appC
 	if !ok {
 		return
 	}
-	rows := make([]appRow, 0, len(seasons))
+	rows := make([]appRow, 0, len(seasons)+1)
+	if in.Way == wayKeep && len(seasons) > 1 {
+		// all of them at once: the web page's «Все сезоны»
+		rows = append(rows, appRow{Ref: appRef{K: refSeason, A: true}.encode(), Label: tr(r, "Все сезоны"),
+			Detail: i18n.Plural(r.Context(), len(seasons), "сезон", "сезона", "сезонов")})
+	}
 	for _, s := range seasons {
 		row := appRow{Ref: appRef{K: refSeason, S: s.Number}.encode(), Label: tr(r, "Сезон %d", s.Number)}
 		if s.Episodes > 0 {
@@ -393,7 +418,7 @@ func (h *appHandlers) episodeStep(w http.ResponseWriter, r *http.Request, in app
 // The download's qualities: any (the server's own pick), then each.
 var appQualities = []string{"", "720p", "1080p", "2160p"}
 
-func (h *appHandlers) qualityStep(w http.ResponseWriter, r *http.Request, season int) {
+func (h *appHandlers) qualityStep(w http.ResponseWriter, r *http.Request, season int, all bool) {
 	rows := make([]appRow, 0, len(appQualities))
 	for _, q := range appQualities {
 		label := q
@@ -403,13 +428,13 @@ func (h *appHandlers) qualityStep(w http.ResponseWriter, r *http.Request, season
 		case "2160p":
 			label = "4K"
 		}
-		rows = append(rows, appRow{Ref: appRef{K: refQuality, S: season, Q: q}.encode(), Label: label})
+		rows = append(rows, appRow{Ref: appRef{K: refQuality, S: season, Q: q, A: all}.encode(), Label: label})
 	}
 	addonkit.WriteJSON(w, http.StatusOK, appStep{Title: tr(r, "Качество"), Rows: rows,
 		Note: tr(r, "Antresol выберет лучшую раздачу в этом качестве, а если такой нет — лучшую в другом.")})
 }
 
-func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in appCall, season, episode int, quality string) {
+func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in appCall, season, episode int, quality string, all bool) {
 	mine := h.myLanguages(r)
 	// a list for a phone's step: the slow sources are not waited for
 	resp, err := h.Acquire.Releases(indexer.WithSettle(r.Context(), indexer.SettleGrace, indexer.SettleCap),
@@ -426,12 +451,19 @@ func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in app
 		if quality != "" {
 			detail = qualityLabel(quality)
 		}
-		rows = append(rows, appRow{Ref: appRef{K: refBest, S: season, Q: quality}.encode(), Label: tr(r, "Лучшая раздача"),
+		label := tr(r, "Лучшая раздача")
+		if all {
+			label = tr(r, "Лучшая раздача каждого сезона")
+		}
+		rows = append(rows, appRow{Ref: appRef{K: refBest, S: season, Q: quality, A: all}.encode(), Label: label,
 			Detail: detail, Final: true})
 	}
 	for _, rel := range resp.Releases {
 		if len(rows) >= maxAppRows {
 			break
+		}
+		if all && !rel.Info.IsSeasonPack && !indexer.MultiSeason(rel.Title) {
+			continue // a pack of several seasons or none: a single episode is no download of the series
 		}
 		link := rel.Link
 		if link == "" {
@@ -442,11 +474,14 @@ func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in app
 		}
 		rows = append(rows, releaseRow(r, rel.Info.Resolution, rel.Info.HDR, rel.Info.Codec, rel.Info.Source, rel.Info.IsSeasonPack,
 			rel.Info.Audio, rel.Info.Subs, rel.Info.Studios, rel.Size, rel.Seeders, rel.SourceName, rel.Title,
-			appRef{K: refRelease, S: season, E: episode, Q: quality, L: link, Src: rel.SourceID}))
+			appRef{K: refRelease, S: season, E: episode, Q: quality, L: link, Src: rel.SourceID, A: all}))
 	}
 	note := ""
 	if in.Way == wayWatch {
 		note = tr(r, "Лучшие — сверху. Antresol учитывает качество, озвучку и сколько людей раздают.")
+	}
+	if all {
+		note = tr(r, "Ниже — раздачи сразу нескольких сезонов. «Лучшая раздача каждого сезона» ищет раздачу отдельно для каждого сезона.")
 	}
 	if n := failedNames(resp.Failed); n != "" {
 		note = strings.TrimSpace(note + " " + tr(r, "Не ответили: %s. Остальные источники проверены.", n))
@@ -591,6 +626,15 @@ func (h *appHandlers) run(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
 		return
 	}
+	if all := ref != nil && ref.A; all {
+		if ref.K == refBest {
+			h.runKeepAll(w, r, in, quality)
+			return
+		}
+		// a pack of the whole series, chosen by hand: one download of no season
+		h.runKeep(w, r, in, 0, quality, link, src)
+		return
+	}
 	if in.Kind == acquire.KindSeries && (season == 0 || (in.Way == wayWatch && episode == 0)) {
 		// a series needs its season (and, to watch, its episode) first
 		addonkit.WriteJSON(w, http.StatusOK, map[string]bool{"pick": true})
@@ -668,6 +712,136 @@ func (h *appHandlers) runKeep(w http.ResponseWriter, r *http.Request, in appCall
 		msg += " " + note
 	}
 	addonkit.WriteJSON(w, http.StatusOK, map[string]string{"done": msg})
+}
+
+// allSeasonsTimeout bounds one «Все сезоны» run: a search of a season takes
+// up to a minute, a series has a few dozen seasons at most.
+const allSeasonsTimeout = 2 * time.Hour
+
+// runKeepAll is «Лучшая раздача каждого сезона»: the server's pick of each
+// season of the series, in the quality asked, one season after another (a
+// complete-series pack the first pick takes is joined by the seasons after
+// it, acquire's season packs). The seasons the library has complete and
+// those that download (or wait paused) are left alone. A search takes
+// long, so the answer comes at once and the seasons are added in the
+// background: they show up in «Загрузки» as each is found; a season that
+// finds no release is skipped (and logged).
+func (h *appHandlers) runKeepAll(w http.ResponseWriter, r *http.Request, in appCall, quality string) {
+	seasons, ok := h.seasonsOf(w, r, in.TMDBID)
+	if !ok {
+		return
+	}
+	have := map[[2]int]bool{}
+	if h.d.Have != nil {
+		var err error
+		if have, err = h.d.Have(r.Context(), int64(in.TMDBID)); err != nil {
+			slog.Warn("find: app seasons: library", "tmdbId", in.TMDBID, "err", err)
+			have = nil // the library does not say: nothing is taken as there
+		}
+	}
+	var todo, there []int
+	for _, s := range seasons {
+		if s.Number <= 0 || s.Episodes <= 0 {
+			continue // specials, and seasons TMDB has no episodes of yet
+		}
+		if haveSeason(have, s) || h.seasonRuns(r.Context(), in.TMDBID, s.Number) {
+			there = append(there, s.Number)
+			continue
+		}
+		todo = append(todo, s.Number)
+	}
+	if len(todo) == 0 && len(there) == 0 {
+		httpx.WriteErr(w, r, http.StatusNotFound, "Сезонов не нашлось")
+		return
+	}
+	if len(todo) == 0 {
+		addonkit.WriteJSON(w, http.StatusOK, map[string]string{"done": tr(r, "Все сезоны уже на сервере или скачиваются.")})
+		return
+	}
+	if !h.beginSearch(in.TMDBID) {
+		addonkit.WriteJSON(w, http.StatusOK, map[string]string{"done": tr(r, "Поиск раздач для всех сезонов уже идёт.")})
+		return
+	}
+	u, mine := user(r), h.myLanguages(r)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), allSeasonsTimeout)
+	run := func() {
+		defer cancel()
+		defer h.endSearch(in.TMDBID)
+		for _, n := range todo {
+			_, err := h.acquireAs(ctx, u, mine, acquire.AcquireRequest{TMDBID: in.TMDBID, Kind: in.Kind, Season: n, Mode: acquire.ModeDownload,
+				Quality: quality, Resolution: quality, Background: true})
+			if err != nil {
+				slog.Warn("find: app all seasons", "tmdbId", in.TMDBID, "season", n, "err", err)
+			}
+		}
+	}
+	if h.d.Go != nil {
+		h.d.Go(run)
+	} else {
+		go run()
+	}
+	msg := tr(r, "Ищем раздачи для сезонов: %s. Они появятся в «Загрузках» по мере готовности.", seasonList(todo))
+	if len(there) > 0 {
+		msg += " " + tr(r, "Уже есть или скачиваются: %s.", seasonList(there))
+	}
+	addonkit.WriteJSON(w, http.StatusOK, map[string]string{"done": msg})
+}
+
+// haveSeason: the library has every episode of s.
+func haveSeason(have map[[2]int]bool, s tmdb.SeasonCount) bool {
+	n := 0
+	for e := 1; e <= s.Episodes; e++ {
+		if have[[2]int{s.Number, e}] {
+			n++
+		}
+	}
+	return n >= s.Episodes
+}
+
+// seasonRuns: the season downloads or waits paused (a finished download the
+// library does not have is fetched again).
+func (h *appHandlers) seasonRuns(ctx context.Context, tmdbID, season int) bool {
+	p, found := h.Acquire.TitleProgress(ctx, acquire.KindSeries, tmdbID, season)
+	return found && (p.Status == "active" || p.Status == "paused")
+}
+
+// beginSearch claims the series' «Все сезоны»; false: it runs already.
+func (h *appHandlers) beginSearch(tmdbID int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.searching[tmdbID] {
+		return false
+	}
+	h.searching[tmdbID] = true
+	return true
+}
+
+func (h *appHandlers) endSearch(tmdbID int) {
+	h.mu.Lock()
+	delete(h.searching, tmdbID)
+	h.mu.Unlock()
+}
+
+// seasonList is season numbers as people write them: «1–3, 5» (three in a
+// row or more are a range).
+func seasonList(ns []int) string {
+	var parts []string
+	for i := 0; i < len(ns); {
+		j := i
+		for j+1 < len(ns) && ns[j+1] == ns[j]+1 {
+			j++
+		}
+		switch {
+		case j-i >= 2:
+			parts = append(parts, strconv.Itoa(ns[i])+"–"+strconv.Itoa(ns[j]))
+		default:
+			for k := i; k <= j; k++ {
+				parts = append(parts, strconv.Itoa(ns[k]))
+			}
+		}
+		i = j + 1
+	}
+	return strings.Join(parts, ", ")
 }
 
 // --- the state ---

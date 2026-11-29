@@ -248,6 +248,7 @@ func main() {
 				HasSources:  svc.Sources.HasEnabled,
 				HasMetadata: svc.Acq.HasMetadata,
 				Seasons:     svc.Acq.Seasons,
+				Have:        coreadapt.Library{C: core}.HaveEpisodes,
 				PlayPinned:  ad.PlayPinned,
 				Watch:       wd.Watch,
 				WatchError:  watch.WriteError,

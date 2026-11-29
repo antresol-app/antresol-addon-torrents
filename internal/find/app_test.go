@@ -26,6 +26,20 @@ type appAcq struct {
 	// acqSettling: whether each start asked its search not to wait for the
 	// slow sources (indexer.WithSettle)
 	acqSettling []bool
+	// failSeasons: the seasons whose start fails; progress: the status
+	// of a season's download per TitleProgress (a season not here has none)
+	failSeasons map[int]bool
+	progress    map[int]string
+}
+
+func (a *appAcq) TitleProgress(ctx context.Context, kind string, tmdbID, season int) (acquire.TitleProgress, bool) {
+	a.mu.Lock()
+	st, ok := a.progress[season]
+	a.mu.Unlock()
+	if ok && kind == "series" {
+		return acquire.TitleProgress{Status: st, Done: 1, Size: 2}, true
+	}
+	return a.fakeAcq.TitleProgress(ctx, kind, tmdbID, season)
 }
 
 func (a *appAcq) Releases(ctx context.Context, req acquire.ReleaseRequest, progress func(indexer.Progress)) (indexer.SearchResponse, error) {
@@ -38,7 +52,14 @@ func (a *appAcq) Releases(ctx context.Context, req acquire.ReleaseRequest, progr
 func (a *appAcq) Acquire(ctx context.Context, req acquire.AcquireRequest) (acquire.AcquireResult, error) {
 	a.mu.Lock()
 	a.acqSettling = append(a.acqSettling, indexer.Settling(ctx))
+	fail := a.failSeasons[req.Season] && req.Kind == "series"
 	a.mu.Unlock()
+	if fail {
+		a.fakeAcq.mu.Lock()
+		a.fakeAcq.acquired = append(a.fakeAcq.acquired, req)
+		a.fakeAcq.mu.Unlock()
+		return acquire.AcquireResult{}, errors.New("no release")
+	}
 	res, err := a.fakeAcq.Acquire(ctx, req)
 	if err == nil && a.started.InfoHash != "" {
 		res = a.started
@@ -75,6 +96,11 @@ type appEnv struct {
 	approved   int
 	added      int
 	seasonsErr error
+	// have: the episodes the library has, [season, episode]; later: the
+	// background work «Все сезоны» hands over (run by the test, not by a goroutine)
+	have    map[[2]int]bool
+	haveErr error
+	later   []func()
 }
 
 func newAppEnv(t *testing.T) *appEnv {
@@ -91,6 +117,8 @@ func newAppEnv(t *testing.T) *appEnv {
 			Approve: func(context.Context, addonkit.ApproveRequest) (int, error) { e.approved++; return 1, nil },
 			Added:   func() { e.added++ },
 		},
+		Have:        func(context.Context, int64) (map[[2]int]bool, error) { return e.have, e.haveErr },
+		Go:          func(f func()) { e.later = append(e.later, f) },
 		HasSources:  func(context.Context) (bool, error) { return e.sources, e.sourcesErr },
 		HasMetadata: func() bool { return e.hasTMDB },
 		Seasons: func(_ context.Context, id int) ([]tmdb.SeasonCount, error) {
@@ -99,6 +127,9 @@ func newAppEnv(t *testing.T) *appEnv {
 			}
 			if id == 99 {
 				return nil, nil
+			}
+			if id == 98 { // a series of one season
+				return []tmdb.SeasonCount{{Number: 1, Episodes: 8}}, nil
 			}
 			return []tmdb.SeasonCount{{Number: 1, Episodes: 3}, {Number: 2, Episodes: 1}}, nil
 		},
@@ -457,10 +488,10 @@ func TestApp_Step_KeepMovie(t *testing.T) {
 func TestApp_Step_KeepSeriesAsksSeasonThenQuality(t *testing.T) {
 	e := newAppEnv(t)
 	seasons := e.step(t, `{"way":"keep","kind":"series","tmdbId":10}`)
-	if len(seasons.Rows) != 2 || seasons.Title != "Сезон" {
+	if len(seasons.Rows) != 3 || seasons.Title != "Сезон" || seasons.Rows[0].Label != "Все сезоны" { // TestApp_KeepAllSeasons_*
 		t.Fatalf("seasons: %+v", seasons)
 	}
-	q := e.step(t, refBody("keep", "series", 10, seasons.Rows[1].Ref, ""))
+	q := e.step(t, refBody("keep", "series", 10, seasons.Rows[2].Ref, ""))
 	if q.Title != "Качество" || len(q.Rows) != 4 {
 		t.Fatalf("qualities: %+v", q)
 	}

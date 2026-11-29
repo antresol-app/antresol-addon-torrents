@@ -1,3 +1,10 @@
+## All seasons from the apps
+
+- «Download» in the native apps now offers «All Seasons» in the season step of a series with more than one season (the web page had it already). After the quality, the step lists packs of several seasons to pick by hand, and «Best release of each season» as the first row.
+- «Best release of each season» looks for each season in turn, in the background, so the answer comes at once and the seasons appear in «Downloads» as they are found. A complete-series pack the first pick takes is joined by the seasons after it.
+- Seasons the library already has complete, and seasons that are downloading or paused, are left alone; the answer names them. A season with no release is skipped. A second tap while the search runs does nothing.
+- The app protocol is unchanged (one more flag inside the opaque `ref`): the row is a plain step row, so the apps need no update. Requires core 0.8.38 or newer, as before.
+
 ## Release after download
 
 - New option «Release torrents after download» in the download settings. When on, a finished torrent whose files are already in the library leaves the torrent list and the torrent's own copies of the files are removed. The library's files stay and are no longer tied to a download, so the core's media optimizer can compress them.
