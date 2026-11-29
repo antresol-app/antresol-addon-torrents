@@ -1,6 +1,9 @@
-// Code copied from the core by tools/corecopy.sh. DO NOT EDIT.
-
-package release
+// Package dashep numbers anime-style file names by their « - 08» episode.
+// The addon owns it: it was a file only the full vault tree had, and the
+// public core (0.8.38) no longer carries it, so tools/corecopy.sh cannot copy
+// it. The pinned releases and organize both number files by it, so a file
+// counted as an episode is also placed as one.
+package dashep
 
 import (
 	"path"

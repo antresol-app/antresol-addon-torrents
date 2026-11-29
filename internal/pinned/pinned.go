@@ -23,6 +23,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/subtitles"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/tracking"
+	"github.com/antresol-app/antresol-addon-torrents/internal/dashep"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer/cardigann"
 	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
@@ -597,7 +598,7 @@ func fileEpisodes(p string, defaultSeason int) [][2]int {
 	first, last := info.Episode, info.EpisodeEnd
 	if first == 0 {
 		// the same numbers organize places the file by
-		first, last = release.DashEpisodes(base)
+		first, last = dashep.DashEpisodes(base)
 	}
 	if first <= 0 {
 		return nil

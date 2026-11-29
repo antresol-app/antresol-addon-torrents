@@ -29,6 +29,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/media"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/subtitles"
+	"github.com/antresol-app/antresol-addon-torrents/internal/dashep"
 )
 
 // File is one file of a finished file set (a download's, a plugin's).
@@ -325,8 +326,8 @@ func episodeOf(f File, j Job, videos int) (season, ep, end int) {
 	}
 	if ep == 0 {
 		// «[Group] Show - 08 [1080p]»: the number the pinned release
-		// counted the file by (release.DashEpisodes, shared)
-		if first, last := release.DashEpisodes(base); first > 0 {
+		// counted the file by (dashep.DashEpisodes, shared)
+		if first, last := dashep.DashEpisodes(base); first > 0 {
 			ep = first
 			if last > first {
 				end = last

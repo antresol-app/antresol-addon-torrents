@@ -18,6 +18,10 @@ import (
 )
 
 type VideoStream struct {
+	// Index is the stream's ffprobe index: the main video stream, which is
+	// not always 0 (a cover picture may come first). 0 in probe-cache rows
+	// made before it was recorded.
+	Index          int `json:",omitempty"`
 	Codec, Profile string
 	Width, Height  int
 	HDR            bool
@@ -36,6 +40,22 @@ type VideoStream struct {
 	// made before they were recorded, a failed look).
 	HDRMastering  *bool `json:",omitempty"`
 	HDRLightLevel *bool `json:",omitempty"`
+	// DolbyVision: the stream carries a Dolby Vision configuration record.
+	DolbyVision bool `json:",omitempty"`
+	// FieldOrder is ffprobe's field_order ("progressive", "tt", "bb", "tb",
+	// "bt", "unknown"); "" in probe-cache rows made before it was recorded.
+	FieldOrder string `json:",omitempty"`
+}
+
+// Interlaced: the picture is stored as fields (top or bottom first). An
+// unknown or unrecorded order counts as progressive: ffprobe says "unknown"
+// for most files it simply cannot tell.
+func (v VideoStream) Interlaced() bool {
+	switch v.FieldOrder {
+	case "tt", "bb", "tb", "bt":
+		return true
+	}
+	return false
 }
 
 // NoHDRMastering: a PQ source known to lack mastering-display metadata
@@ -78,13 +98,15 @@ type AudioStream struct {
 	Profile    string `json:",omitempty"`
 	Channels   int
 	Default    bool
-	SampleRate int   // Hz, 0 when unknown
+	SampleRate int   `json:",omitempty"` // Hz, 0 when unknown
 	BitDepth   int   // bits per sample of lossless audio, 0 when unknown
 	BitRate    int64 // bit/s; the container's for an audio-only file without one
 }
 
 type SubStream struct {
-	Index              int
+	Index int
+	// Codec is ffprobe's codec_name ("subrip", "ass", "mov_text",
+	// "hdmv_pgs_subtitle"…).
 	Codec, Lang, Title string
 	Forced, Default    bool
 }
@@ -99,6 +121,11 @@ type ProbeResult struct {
 	// ffmpeg presents every stream of the file from it); nil: unknown (a
 	// probe cached before it was kept).
 	StartMs *float64 `json:",omitempty"`
+	// DataStreams are the ffprobe indices of the data streams (timecode,
+	// chapter text of an MP4): the optimizer's command leaves them out, and
+	// the streams after one get a lower output index. Empty in probe-cache
+	// rows made before it was recorded.
+	DataStreams []int `json:",omitempty"`
 }
 
 type ffprobeOut struct {
@@ -117,6 +144,7 @@ type ffprobeOut struct {
 		Width         int               `json:"width"`
 		Height        int               `json:"height"`
 		ColorTransfer string            `json:"color_transfer"`
+		FieldOrder    string            `json:"field_order"`
 		BitRate       string            `json:"bit_rate"`
 		PixFmt        string            `json:"pix_fmt"`
 		RawBits       string            `json:"bits_per_raw_sample"`
@@ -135,8 +163,9 @@ type ffprobeSideData struct {
 
 // The side data names of HDR10 metadata (stream and frame side_data_list).
 const (
-	sideMastering  = "Mastering display metadata"
-	sideLightLevel = "Content light level metadata"
+	sideMastering   = "Mastering display metadata"
+	sideLightLevel  = "Content light level metadata"
+	sideDolbyVision = "DOVI configuration record"
 )
 
 func hdrMetaOf(sd []ffprobeSideData) HDRMeta {
@@ -334,10 +363,15 @@ func parseProbe(js []byte, path string) (ProbeResult, error) {
 				br, _ = strconv.ParseInt(o.Format.BitRate, 10, 64)
 			}
 			r.Video = &VideoStream{
-				Codec: s.CodecName, Profile: s.Profile, Width: s.Width, Height: s.Height,
+				Index: s.Index, Codec: s.CodecName, Profile: s.Profile, Width: s.Width, Height: s.Height,
 				HDR:     s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67",
 				BitRate: br, PixFmt: s.PixFmt, BitDepth: bitDepth(s.RawBits, s.PixFmt), CodecTag: s.CodecTag,
-				ColorTransfer: s.ColorTransfer,
+				ColorTransfer: s.ColorTransfer, FieldOrder: s.FieldOrder,
+			}
+			for _, d := range s.SideData {
+				if d.Type == sideDolbyVision {
+					r.Video.DolbyVision = true
+				}
 			}
 			// the container's HDR10 metadata settles it; else the first
 			// frame's (Probe)
@@ -358,6 +392,8 @@ func parseProbe(js []byte, path string) (ProbeResult, error) {
 		case "subtitle":
 			r.Subs = append(r.Subs, SubStream{Index: s.Index, Codec: s.CodecName, Lang: lang,
 				Title: title, Forced: s.Disposition["forced"] == 1, Default: s.Disposition["default"] == 1})
+		case "data":
+			r.DataStreams = append(r.DataStreams, s.Index)
 		}
 	}
 	// FLAC and Vorbis rarely store a stream bitrate: an audio-only file's
