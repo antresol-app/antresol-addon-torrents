@@ -47,7 +47,8 @@ func TestManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	// play, notify and requests, the library hooks and the
-	// downloads letters' topic; tracking and voiceover, the tracking
+	// downloads letters' topics (the admins', and «Мои загрузки» for the
+	// profile that asked); tracking and voiceover, the tracking
 	// hooks (trackinghooks.Names)
 	perms := []string{"library.read", "library.write", "files.holds", "metadata", "images", "users.read", "events", "play", "notify", "requests",
 		"tracking", "voiceover"}
@@ -68,8 +69,10 @@ func TestManifest(t *testing.T) {
 	json.Unmarshal(m.Notify, &topics)
 	if m.ID != "torrents" || m.Version != "0.4.22" || m.Contract != 1 || m.Access != "adults" ||
 		!slices.Equal(m.Permissions, perms) || !slices.Equal(m.Hooks, hooks) ||
-		len(topics) != 1 || topics[0].Topic != "downloads" || topics[0].Audience != "admins" ||
+		len(topics) != 2 || topics[0].Topic != "downloads" || topics[0].Audience != "admins" ||
 		topics[0].Title["ru"] != "Загрузки" || topics[0].Title["en"] != "Downloads" ||
+		topics[1].Topic != "my-downloads" || topics[1].Audience != "adults" ||
+		topics[1].Title["ru"] != "Мои загрузки" || topics[1].Title["en"] != "My downloads" ||
 		m.Name["ru"] == "" || m.Name["en"] == "" {
 		t.Fatalf("manifest: %+v %s", m, m.Notify)
 	}

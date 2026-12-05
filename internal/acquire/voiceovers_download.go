@@ -595,7 +595,7 @@ func (s *Service) organizeVoiceOver(ctx context.Context, a acquisition, files []
 	}
 	s.log.Info("voice-over tracks placed beside their videos", "infohash", a.InfoHash, "tracks", len(paths))
 	s.publish(events.LibraryUpdated, map[string]any{"infoHash": a.InfoHash, "kind": a.Kind, "tmdbId": a.TMDBID, "itemId": vo.ItemID, "title": a.Title})
-	s.finished(Finished{Key: a.InfoHash, Kind: a.Kind, Title: a.Title, Year: a.Year})
+	s.finished(Finished{Key: a.InfoHash, Kind: a.Kind, Title: a.Title, Year: a.Year, AddedByUID: a.AddedByUID})
 }
 
 // langKey is a track language as compared (ISO 639-1 when known).

@@ -187,14 +187,17 @@ type Options struct {
 }
 
 // Finished is a download put into the library (Failed false) or that
-// could not be (Error: why, in Russian).
+// could not be (Error: why, in Russian). AddedByUID is the uid of the
+// profile that asked for it ("" = unknown, or nobody: a follow rule's
+// download).
 type Finished struct {
-	Key    string // the infohash, or the direct download's id
-	Kind   string
-	Title  string
-	Year   int
-	Failed bool
-	Error  string
+	Key        string // the infohash, or the direct download's id
+	Kind       string
+	Title      string
+	Year       int
+	Failed     bool
+	Error      string
+	AddedByUID string
 }
 
 func (s *Service) finished(f Finished) {
@@ -2069,9 +2072,9 @@ func (s *Service) profiles(ctx context.Context) []addonkit.User {
 	return us
 }
 
-// profileID is the id the profile of uid has now; 0 when it is gone, or
+// ProfileID is the id the profile of uid has now; 0 when it is gone, or
 // the profiles cannot be read.
-func (s *Service) profileID(ctx context.Context, uid string) int64 {
+func (s *Service) ProfileID(ctx context.Context, uid string) int64 {
 	if uid == "" {
 		return 0
 	}
@@ -2400,14 +2403,14 @@ func (s *Service) organize(ctx context.Context, ih string, manual, force bool) {
 			AND `+selRevIs, err.Error(), ih, a.Meta.SelRev); dberr != nil {
 			s.log.Error("save organize error", "infohash", ih, "err", dberr)
 		}
-		s.finished(Finished{Key: ih, Kind: a.Kind, Title: a.Title, Year: a.Year, Failed: true, Error: err.Error()})
+		s.finished(Finished{Key: ih, Kind: a.Kind, Title: a.Title, Year: a.Year, Failed: true, Error: err.Error(), AddedByUID: a.AddedByUID})
 		return
 	}
 	if to := s.o.Library; to != nil && a.AddedByUID != "" {
 		// the titles are the asker's too («Моя медиатека»), by uid: a
 		// profile given the asker's id since has no claim on them; a
 		// failure costs only that filter, not the organize
-		if owner := s.profileID(ctx, a.AddedByUID); owner != 0 {
+		if owner := s.ProfileID(ctx, a.AddedByUID); owner != 0 {
 			if cerr := to.ClaimRef(ctx, ih, owner); cerr != nil {
 				s.log.Warn("record the title's owner", "infohash", ih, "err", cerr)
 			}
@@ -2443,7 +2446,7 @@ func (s *Service) organize(ctx context.Context, ih string, manual, force bool) {
 		s.o.Changed()
 	}
 	s.publish(events.LibraryUpdated, map[string]any{"infoHash": ih, "kind": a.Kind, "tmdbId": a.TMDBID, "extId": a.ExtID, "title": a.Title})
-	s.finished(Finished{Key: ih, Kind: a.Kind, Title: a.Title, Year: a.Year})
+	s.finished(Finished{Key: ih, Kind: a.Kind, Title: a.Title, Year: a.Year, AddedByUID: a.AddedByUID})
 }
 
 // importPlaced puts what organize placed into the library in one import

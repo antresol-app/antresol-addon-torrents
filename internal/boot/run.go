@@ -204,9 +204,9 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 	s.buildTracking(followTMDB, client)
 	acq.SetReleasePolicy(s.releasePolicy(coreadapt.Tracking{C: client}))
 	s.Migrate = s.buildMigrate(ctx, tm, client)
-	// the one finish callback: the admins' letter through the
-	// core, then the stale files of a renamed pinned re-upload
-	notifier := coreadapt.Notifier{C: client, T: i18n.TL, ItemPath: coreadapt.AcquisitionItemPath(b.DB, client)}
+	// the one finish callback: the admins' letter and the asker's through
+	// the core, then the stale files of a renamed pinned re-upload
+	notifier := coreadapt.Notifier{C: client, T: i18n.TL, ItemPath: coreadapt.AcquisitionItemPath(b.DB, client), ProfileID: acq.ProfileID}
 	s.finished = finishedCallback(s.log, func(ctx context.Context, f acquire.Finished) error {
 		return notifier.Finished(ctx, coreadapt.Finished(f))
 	}, s.sweepStale)

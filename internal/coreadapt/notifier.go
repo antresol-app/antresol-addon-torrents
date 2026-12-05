@@ -34,22 +34,26 @@ const downloadsPage = "/addons/torrents/downloads"
 // field for field (acquire imports this package, so boot converts it:
 // coreadapt.Finished(f)).
 type Finished struct {
-	Key    string // the infohash, or the direct download's id
-	Kind   string
-	Title  string
-	Year   int
-	Failed bool
-	Error  string
+	Key        string // the infohash, or the direct download's id
+	Kind       string
+	Title      string
+	Year       int
+	Failed     bool
+	Error      string
+	AddedByUID string // the uid of the profile that asked for it ("" = unknown)
 }
 
 // Notifier sends acquire's finished downloads to the admins as letters
-// through the core (POST /notify, topic downloads). T is the
+// through the core (POST /notify, topic downloads), and to the profile
+// that asked for each one (topic my-downloads, by push). T is the
 // catalog's TL; ItemPath is the core's page of the title a download (by
-// its key) brought ("" when the library has none).
+// its key) brought ("" when the library has none); ProfileID is the id the
+// profile of a uid has now (0: it is gone; nil: the asker is not told).
 type Notifier struct {
-	C        *addonkit.Client
-	T        func(lang, key string, args ...any) string
-	ItemPath func(ctx context.Context, key string) string
+	C         *addonkit.Client
+	T         func(lang, key string, args ...any) string
+	ItemPath  func(ctx context.Context, key string) string
+	ProfileID func(ctx context.Context, uid string) int64
 }
 
 // Finished queues the letter of f: «Загрузка завершилась: <title (year)>»
@@ -57,6 +61,11 @@ type Notifier struct {
 // удалась: …» with the localized error as its body, linking to the
 // downloads page. Both languages are filled from the catalog. One key
 // per download and outcome, so a retried callback makes no second line.
+//
+// The same letter then goes to the profile that asked for the download
+// (f.AddedByUID) under the topic my-downloads, when that profile is still
+// there. It is sent whatever became of the admins' letter, and its own
+// failure is only logged: the error returned is the admins' letter's.
 func (n Notifier) Finished(ctx context.Context, f Finished) error {
 	if f.Key == "" {
 		return nil
@@ -70,8 +79,9 @@ func (n Notifier) Finished(ctx context.Context, f Finished) error {
 	}
 	req := addonkit.NotifyRequest{Topic: "downloads", Audience: "admins", Key: "download:" + f.Key + ":done",
 		Subject: both("Загрузка завершилась: %s", title), Link: downloadsPage}
+	mine := "mydl:" + f.Key + ":done"
 	if f.Failed {
-		req.Key, req.Subject = "download:"+f.Key+":failed", both("Загрузка не удалась: %s", title)
+		req.Key, mine, req.Subject = "download:"+f.Key+":failed", "mydl:"+f.Key+":failed", both("Загрузка не удалась: %s", title)
 		if f.Error != "" {
 			req.Body = &addonkit.Text{RU: cut(i18n.LocalizeL(i18n.RU, f.Error), maxBody), EN: cut(i18n.LocalizeL(i18n.EN, f.Error), maxBody)}
 		}
@@ -81,6 +91,17 @@ func (n Notifier) Finished(ctx context.Context, f Finished) error {
 		}
 	}
 	_, err := n.C.Notify(ctx, req)
+	if f.AddedByUID == "" || n.ProfileID == nil {
+		return err
+	}
+	id := n.ProfileID(ctx, f.AddedByUID)
+	if id == 0 {
+		return err
+	}
+	req.Topic, req.Audience, req.UserIDs, req.Key = "my-downloads", "", []int64{id}, mine
+	if _, perr := n.C.Notify(ctx, req); perr != nil {
+		slog.Warn("coreadapt: letter to the profile that asked for a download", "key", f.Key, "failed", f.Failed, "err", perr)
+	}
 	return err
 }
 

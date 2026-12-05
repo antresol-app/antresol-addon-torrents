@@ -242,7 +242,7 @@ func (s *Service) runDirect(ctx context.Context, job *directJob, body io.Reader,
 		s.log.Warn("direct download failed", "id", job.id, "msg", msg, "err", err)
 		job.finish("", msg)
 		if !cancelled { // a cancel is no news to whoever cancelled it
-			s.finished(Finished{Key: job.id, Kind: job.kind, Title: job.title, Failed: true, Error: msg})
+			s.finished(Finished{Key: job.id, Kind: job.kind, Title: job.title, Failed: true, Error: msg, AddedByUID: job.addedByUID})
 		}
 	}
 	// the disk may have gone away since the request (or while queued)
@@ -308,7 +308,7 @@ func (s *Service) runDirect(ctx context.Context, job *directJob, body io.Reader,
 	if s.o.Library != nil {
 		// the library scans and records the book's owner
 		// by uid: a profile given the asker's id since owns nothing
-		owner := s.profileID(ctx, job.addedByUID)
+		owner := s.ProfileID(ctx, job.addedByUID)
 		if _, missing, _, err := s.o.Library.Import(ctx, []string{placed}, "", owner); err != nil || len(missing) > 0 {
 			s.log.Warn("import a direct download", "path", placed, "missing", missing, "err", err) // the file is in place; the next scan finds it
 		}
@@ -318,7 +318,7 @@ func (s *Service) runDirect(ctx context.Context, job *directJob, body io.Reader,
 	}
 	job.finish(placed, "")
 	s.publish(events.LibraryUpdated, map[string]any{"kind": job.kind, "title": job.title, "path": placed, "infoHash": job.id})
-	s.finished(Finished{Key: job.id, Kind: job.kind, Title: job.title})
+	s.finished(Finished{Key: job.id, Kind: job.kind, Title: job.title, AddedByUID: job.addedByUID})
 	s.checkDisk()
 }
 

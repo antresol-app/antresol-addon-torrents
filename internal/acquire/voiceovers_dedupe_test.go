@@ -15,6 +15,12 @@ import (
 // to its organize.
 func voPack(t *testing.T, e *env, show int64, link, content string) string {
 	t.Helper()
+	return voPackBy(t, e, show, link, content, 0)
+}
+
+// voPackBy is voPack asked for by the profile userID (0: nobody).
+func voPackBy(t *testing.T, e *env, show int64, link, content string, userID int64) string {
+	t.Helper()
 	const name = "Billions.S03.RUS.Sound.LostFilm"
 	mf := planRelease(t, e, link, name, seasonPack("Billions.S03E%02d.LostFilm.ac3", 1, 2)...)
 	e.eng.nextIH = metafileIH(t, mf)
@@ -27,7 +33,7 @@ func voPack(t *testing.T, e *env, show int64, link, content string) string {
 	}
 	e.eng.nextFiles = files
 	c := voFind(t, e, show, link, voRel("Миллиарды / Billions [S03] Звуковая дорожка LostFilm", link, 5, 1<<30))
-	res, err := e.svc.DownloadVoiceOver(context.Background(), VoiceOverRequest{ItemID: show, ID: c.ID})
+	res, err := e.svc.DownloadVoiceOver(context.Background(), VoiceOverRequest{ItemID: show, ID: c.ID, UserID: userID})
 	if err != nil {
 		t.Fatal(err)
 	}

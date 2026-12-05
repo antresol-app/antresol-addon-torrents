@@ -70,6 +70,14 @@
         "en": "Downloads"
       },
       "audience": "admins"
+    },
+    {
+      "topic": "my-downloads",
+      "title": {
+        "ru": "Мои загрузки",
+        "en": "My downloads"
+      },
+      "audience": "adults"
     }
   ]
 }
