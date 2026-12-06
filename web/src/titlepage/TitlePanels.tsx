@@ -1,14 +1,14 @@
 // The addon's panel under the action row of an item's and a title's page
 // (itemPanels; on a title page `item.id` is 0 and `title` the TMDB title):
 // the household's pinned release, a stalled download's note, and on a
-// library series with anything missing «Скачать недостающее…» (adults; when
-// the server cannot tell what is missing, the old «Добавить сезон…» for admins); «Докачивать новые» / «Скачать,
+// library series «Скачать недостающее…» (adults; the sheet tells what is
+// missing); «Докачивать новые» / «Скачать,
 // когда выйдет» (the follow from x/follow/by-tmdb) is FollowTile, a button
 // of the action row itself (`inRow`). Moved from the core's
 // ItemDetailFull.tsx. The core draws none of
 // it for a kid. The watch and download sheets of a title off the library
 // are the addon's item actions (WatchSheet, DownloadSheet).
-import { core, Icon, ui, useUser, type ItemDetail, type TitleInfo } from '@antresol/addon-sdk'
+import { Icon, ui, useUser, type ItemDetail, type TitleInfo } from '@antresol/addon-sdk'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { getPin } from '../api'
@@ -19,10 +19,11 @@ import { DownloadControl } from '../shared/DownloadControl'
 import { useTitleProgress } from '../shared/useTitleProgress'
 import { StalledNote } from '../StalledNote'
 import type { FollowResolution } from '../types'
-import { ALL, DownloadSheet, FALLBACK_SEASONS, onDownloadStarted, type Seasons } from './DownloadSheet'
-import { selectable, useSeriesRest } from './rest'
+import { ALL, DownloadSheet, onDownloadStarted } from './DownloadSheet'
 import { WatchSheet } from './WatchSheet'
 import styles from './TitlePanels.module.css'
+
+export { missingSeasons } from './DownloadSheet'
 
 const { Button, IconButton, SegmentedControl, Sheet, Toast } = ui
 
@@ -164,80 +165,15 @@ export function PinnedPanel({ kind, tmdbId, name, poster }: { kind: TitleKind; t
   return <PinnedRelease kind={kind} tmdbId={tmdbId} pin={pinned.pin} onChange={pinned.set} title={{ name, poster }} />
 }
 
-/** Seasons of TMDB `known` that are not on the server (no episodes on disk). */
-export function missingSeasons(known: Seasons, onDisk: ItemDetail['seasons']): Seasons {
-  const have = new Set(onDisk.filter((s) => s.episodes.length > 0).map((s) => s.number))
-  return known.filter((s) => s.number > 0 && !have.has(s.number))
-}
-
-/** «Добавить сезон…» on a library series: one «Загрузить на сервер» for the seasons that are not on the server. */
-export function AddSeason({ item, tmdbId }: { item: ItemDetail; tmdbId: number }) {
-  const t = useT()
-  const [open, setOpen] = useState(false)
-  const [state, setState] = useState<{ status: 'loading' } | { status: 'ready'; seasons: Seasons; known: boolean }>({ status: 'loading' })
-  useEffect(() => {
-    if (!open) return
-    setState({ status: 'loading' })
-    const ac = new AbortController()
-    core.getTitle('series', tmdbId, ac.signal).then(
-      (ti) => setState({ status: 'ready', seasons: missingSeasons(ti.seasons ?? [], item.seasons), known: (ti.seasons ?? []).length > 0 }),
-      // TMDB unavailable: let people pick a number (seasons on disk excluded)
-      () => !ac.signal.aborted && setState({ status: 'ready', seasons: missingSeasons(FALLBACK_SEASONS, item.seasons), known: false }),
-    )
-    return () => ac.abort()
-  }, [open, tmdbId, item.seasons])
-  const [sheet, setSheet] = useState(false)
-  if (!open) {
-    return (
-      <div>
-        <Button size="small" variant="secondary" icon="plus" onClick={() => setOpen(true)}>
-          {t('item.addSeason.aria')}
-        </Button>
-      </div>
-    )
-  }
-  if (state.status === 'loading') {
-    return (
-      <p className={styles.acquireNote} role="status">
-        {t('item.seasonsLoading')}
-      </p>
-    )
-  }
-  if (state.seasons.length === 0) {
-    return (
-      <p className={styles.acquireDone} role="status">
-        <Icon name="checkCircle" size={18} /> {t('item.allSeasonsOnServer')}
-      </p>
-    )
-  }
-  return (
-    <div className={styles.acquire}>
-      <div>
-        <Button size="large" variant="secondary" icon="download" onClick={() => setSheet(true)}>
-          {t('item.downloadToServer')}
-        </Button>
-      </div>
-      {sheet && (
-        <DownloadSheet kind="series" tmdbId={tmdbId} title={item.title} poster={item.poster} backdrop={item.backdrop} seasons={state.seasons} allowAll={state.known} onClose={() => setSheet(false)} />
-      )}
-    </div>
-  )
-}
-
 /**
- * A library series: «Скачать недостающее…» while anything aired is missing
- * (x/series/{id}/rest; the sheet's season list), nothing when all is held or
- * downloading. When the server cannot tell (TMDB or the library down, no
- * aired season), the old «Добавить сезон…» for admins.
+ * «Скачать недостающее…» on a library series (adults, as «Скачать» off the
+ * library): the sheet asks x/series/{id}/rest when it opens (never on a
+ * page view) and says «Всё уже скачано» when nothing is missing; when the
+ * server cannot tell, the old season Select over the seasons not on disk.
  */
 export function LibraryRest({ item, tmdbId }: { item: ItemDetail; tmdbId: number }) {
   const t = useT()
-  const user = useUser()
-  const { state, refresh } = useSeriesRest(tmdbId, true)
   const [sheet, setSheet] = useState(false)
-  if (state.status === 'loading') return null
-  if (state.status === 'fallback') return user?.isAdmin ? <AddSeason item={item} tmdbId={tmdbId} /> : null
-  if (!sheet && !state.rest.seasons.some(selectable)) return null
   return (
     <div className={styles.acquire}>
       <div>
@@ -246,18 +182,7 @@ export function LibraryRest({ item, tmdbId }: { item: ItemDetail; tmdbId: number
         </Button>
       </div>
       {sheet && (
-        <DownloadSheet
-          kind="series"
-          tmdbId={tmdbId}
-          title={item.title}
-          poster={item.poster}
-          backdrop={item.backdrop}
-          rest={state.rest}
-          onClose={() => {
-            setSheet(false)
-            refresh()
-          }}
-        />
+        <DownloadSheet kind="series" tmdbId={tmdbId} title={item.title} poster={item.poster} backdrop={item.backdrop} onDisk={item.seasons} onClose={() => setSheet(false)} />
       )}
     </div>
   )

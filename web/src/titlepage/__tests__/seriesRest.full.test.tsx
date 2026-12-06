@@ -11,7 +11,7 @@ import { session } from '@antresol/test-core/state/session'
 import { setLanguagePref } from '@antresol/test-core/i18n/core'
 import type { RestResult, RestSeason, SeriesRest } from '@antresol/test-addon/types'
 import { translate } from '@antresol/test-addon/i18n'
-import { workText } from '@antresol/test-addon/titlepage/rest'
+import { workOf, workText } from '@antresol/test-addon/titlepage/rest'
 import { admin, adult, json, kid, posts, registerTheAddon, renderAt, serve, signIn, X, type Call } from './page'
 
 const show = {
@@ -26,19 +26,20 @@ const libSeries = {
 }
 
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i)
-const season = (n: number, over: Partial<RestSeason>): RestSeason => ({ season: n, aired: 10, have: 0, pending: 0, status: 'none', missing: range(1, 10), ...over })
+const season = (n: number, over: Partial<RestSeason>): RestSeason => ({ season: n, aired: 10, have: 0, pending: 0, status: 'none', missing: range(1, 10), pack: false, ...over })
 // the spec's «Сёгун»: 1 held, 2 partly (6 of 10, one more running), 3 missing, 4 downloading
 const partly: SeriesRest = {
   seasons: [
     season(1, { have: 10, status: 'have', missing: [] }),
     season(2, { have: 6, pending: 1, status: 'partial', missing: [8, 9, 10] }),
-    season(3, { aired: 8, missing: range(1, 8) }),
+    season(3, { aired: 8, missing: range(1, 8), pack: true }),
     season(4, { aired: 6, have: 2, pending: 4, status: 'downloading', missing: [] }),
   ],
   quality: '1080p',
   qualityFrom: 'library',
 }
-const nothing: SeriesRest = { seasons: [season(1, {}), season(2, {}), season(3, { aired: 8, missing: range(1, 8) })], quality: '1080p', qualityFrom: 'default' }
+// nothing held: 1 and 2 fully aired (packs), 3 still airing (episode by episode, as the server queues it)
+const nothing: SeriesRest = { seasons: [season(1, { pack: true }), season(2, { pack: true }), season(3, { aired: 8, missing: range(1, 8) })], quality: '1080p', qualityFrom: 'default' }
 const everything: SeriesRest = { seasons: [season(1, { have: 10, status: 'have', missing: [] }), season(2, { have: 4, pending: 6, status: 'downloading', missing: [] })], quality: '720p', qualityFrom: 'library' }
 
 const queued = (over: Partial<RestResult> = {}): RestResult => ({ queued: [{ season: 2, episodes: [8, 9, 10] }, { season: 3 }], skipped: [], inFlight: [], later: 0, ...over })
@@ -130,14 +131,26 @@ describe('«Всё недостающее»', () => {
     expect(acquires(calls)).toEqual([])
   })
 
-  it('nothing held: «Скачать: 3 сезона»', async () => {
+  it('nothing held: «Скачать: 8 серий + 2 сезона», what the POST queues (an airing season goes per episode)', async () => {
     rest = nothing
     answer = () => json(queued({ queued: [{ season: 1 }, { season: 2 }, { season: 3, episodes: range(1, 8) }] }))
     const { calls, sheet } = await open(adult)
-    await userEvent.click(await within(sheet).findByRole('button', { name: 'Скачать: 3 сезона' }))
+    expect(await within(sheet).findByText('Сезон 3')).toBeInTheDocument()
+    expect(row(sheet, 1)).toHaveTextContent('→ весь сезон')
+    expect(row(sheet, 3)).toHaveTextContent('→ 8 серий')
+    await userEvent.click(await within(sheet).findByRole('button', { name: 'Скачать: 8 серий + 2 сезона' }))
     await waitFor(() => expect(restPosts(calls)).toEqual([{ seasons: 'all', quality: '1080p' }]))
     // the answer's words: what was queued (an airing season goes per episode)
     expect(await screen.findByText(/Ищем раздачи: 8 серий \+ 2 сезона\./)).toBeInTheDocument()
+  })
+
+  it('a mostly missing finished season is one pack: «→ весь сезон», counted as a season', async () => {
+    rest = { ...partly, seasons: [season(1, { have: 3, status: 'partial', missing: range(4, 10), pack: true }), season(2, { have: 6, status: 'partial', missing: [7, 8, 9, 10] })] }
+    const { sheet } = await open(adult)
+    expect(await within(sheet).findByRole('button', { name: 'Докачать: 4 серии + 1 сезон' })).toBeEnabled()
+    expect(row(sheet, 1)).toHaveTextContent('◐ 3 из 10 серий')
+    expect(row(sheet, 1)).toHaveTextContent('→ весь сезон')
+    expect(row(sheet, 2)).toHaveTextContent('→ 4 серии')
   })
 
   it('everything held: «Всё уже скачано», disabled, no mode switch', async () => {
@@ -252,6 +265,12 @@ describe('the old sheet when the server cannot tell', () => {
     expect(restPosts(calls)).toEqual([])
   })
 
+  it('any other failure (a 500) also gives the old sheet', async () => {
+    rest = json({ error: 'Не получилось' }, 500)
+    const { sheet } = await open(adult)
+    expect(await within(sheet).findByRole('button', { name: /^Сезон: / })).toBeInTheDocument()
+  })
+
   it('no aired season (an empty list): the old sheet', async () => {
     rest = { seasons: [], quality: '1080p', qualityFrom: 'default' }
     const { sheet } = await open(adult)
@@ -289,6 +308,16 @@ describe('plurals', () => {
     expect(workText((k, v) => translate('ru', k, v), { episodes: 4, seasons: 1 })).toBe('4 серии + 1 сезон')
     expect(workText((k, v) => translate('ru', k, v), { episodes: 0, seasons: 5 })).toBe('5 сезонов')
   })
+  it('workOf counts what the POST queues: a pack as a season, else its missing episodes; held and running rows nothing', () => {
+    const rows = [
+      season(1, { status: 'partial', have: 3, missing: range(4, 10), pack: true }),
+      season(2, { status: 'partial', have: 6, missing: [7, 8, 9, 10] }),
+      season(3, { status: 'none', missing: range(1, 5) }),
+      season(4, { status: 'have', have: 10, missing: [] }),
+      season(5, { status: 'downloading', pending: 10, missing: [] }),
+    ]
+    expect(workOf(rows)).toEqual({ episodes: 9, seasons: 1 })
+  })
   it('en: episode/episodes, season/seasons', () => {
     expect(workText((k, v) => translate('en', k, v), { episodes: 1, seasons: 2 })).toBe('1 episode + 2 seasons')
     expect(translate('en', 'rest.go.new', { what: workText((k, v) => translate('en', k, v), { episodes: 0, seasons: 1 }) })).toBe('Download: 1 season')
@@ -296,46 +325,52 @@ describe('plurals', () => {
 })
 
 describe('«Скачать недостающее…» on a library series', () => {
-  async function library(user: { id: number }) {
-    const calls = serve(user, addon as never, { title: show, item: libSeries })
+  async function library(user: { id: number }, title: object = show) {
+    const calls = serve(user, addon as never, { title, item: libSeries })
     await signIn(user)
     renderAt('/item/10')
     await screen.findByRole('heading', { name: 'Сёгун' })
     return calls
   }
 
-  it('an adult (not only the admin) gets it when anything is missing; it opens the season list', async () => {
+  it('every adult gets it; the page asks nothing, the sheet asks when it opens', async () => {
     const calls = await library(adult)
-    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    const open = await screen.findByRole('button', { name: 'Скачать недостающее…' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(restGets(calls)).toEqual([])
+    await userEvent.click(open)
     const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
     expect(await within(sheet).findByRole('button', { name: 'Докачать: 3 серии + 1 сезон' })).toBeEnabled()
-    // the panel's answer is the sheet's: no second GET for it
     expect(restGets(calls)).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Добавить сезон…' })).not.toBeInTheDocument()
   })
 
-  it('nothing missing: no button', async () => {
+  it('nothing missing: the sheet says «Всё уже скачано»', async () => {
     rest = everything
-    const calls = await library(admin)
-    await waitFor(() => expect(restGets(calls)).toHaveLength(1))
-    await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByRole('button', { name: 'Скачать недостающее…' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Добавить сезон…' })).not.toBeInTheDocument()
-  })
-
-  it('503 «unavailable»: the admin gets the old «Добавить сезон…», an adult nothing', async () => {
-    rest = json({ error: 'Каталог сериалов сейчас недоступен', code: 'unavailable' }, 503)
     await library(admin)
-    expect(await screen.findByRole('button', { name: 'Добавить сезон…' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
+    expect(await within(sheet).findByRole('button', { name: 'Всё уже скачано' })).toBeDisabled()
   })
 
-  it('503 «unavailable»: an adult who is not the admin gets nothing', async () => {
+  it('503 «unavailable»: the old season Select over the seasons not on the server', async () => {
     rest = json({ error: 'Каталог сериалов сейчас недоступен', code: 'unavailable' }, 503)
     const calls = await library(adult)
-    await waitFor(() => expect(restGets(calls)).toHaveLength(1))
-    await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByRole('button', { name: 'Добавить сезон…' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Скачать недостающее…' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
+    await userEvent.click(await within(sheet).findByRole('button', { name: /^Сезон: / }))
+    // season 1 is on the server
+    expect(screen.getAllByRole('menuitemradio').map((m) => m.textContent)).toEqual(['2', '3', '4', 'Все сезоны'])
+    await userEvent.click(screen.getByRole('menuitemradio', { name: '3' }))
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Скачать' }))
+    await waitFor(() => expect(acquires(calls).map((b) => (b as { season?: number }).season)).toEqual([3]))
+  })
+
+  it('a 500 in the fallback with every season on the server: says so', async () => {
+    rest = json({ error: 'Не получилось' }, 500)
+    await library(adult, { ...show, seasons: [{ number: 1, episodes: 1 }] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    expect(await screen.findByText('Все сезоны уже на сервере.')).toBeInTheDocument()
   })
 
   it('a kid gets nothing and asks nothing', async () => {

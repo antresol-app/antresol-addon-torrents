@@ -1,5 +1,5 @@
 // «Скачать» of a movie or series that is not (all) on the server: the sheet
-// an item action returns and «Добавить сезон…» opens. It asks the
+// an item action returns and a library series' «Скачать недостающее…» opens. It asks the
 // quality first (the qualities the search finds as it goes; 4K only when a
 // source has it), with the season for a series («Все сезоны» when TMDB knows
 // the list); «Скачать» downloads the server's pick in that quality,
@@ -10,15 +10,16 @@
 // with what is held, running and missing, «Всё недостающее» or «Выбрать
 // сезоны», the library's quality preselected; the button queues it all with
 // one POST. When the server cannot tell (TMDB or the library down) or the
-// series has no aired season, the old sheet (a season Select) instead.
-import { ApiError, core, Icon, ui, useUser } from '@antresol/addon-sdk'
+// series has no aired season, the old sheet (a season Select) instead; for a
+// library series (`onDisk`) it offers only the seasons not on the server.
+import { ApiError, core, Icon, ui, useUser, type ItemDetail } from '@antresol/addon-sdk'
 import { useEffect, useRef, useState } from 'react'
 import { cancelTitleDownload, pinRelease, queueSeriesRest, streamReleases } from '../api'
 import { useT } from '../i18n'
 import { usePinned } from '../pinned/PinnedRelease'
 import { releaseLink, ReleaseTable } from '../shared/ReleaseTable'
 import { useAcquire, type AcquireTarget, type ReleaseChoice } from '../shared/useAcquire'
-import type { FollowResolution, Release, ReleaseSearch, SeriesRest } from '../types'
+import type { FollowResolution, Release, ReleaseSearch } from '../types'
 import { heldAny, selectable, statusText, targetText, useSeriesRest, workOf, workOfSteps, workText } from './rest'
 import styles from './TitlePanels.module.css'
 
@@ -49,6 +50,12 @@ export function searchQualities(s: Pick<ReleaseSearch, 'releases'>): FollowResol
 
 export type Seasons = { number: number; episodes: number }[]
 
+/** Seasons of TMDB `known` that are not on the server (no episodes on disk). */
+export function missingSeasons(known: Seasons, onDisk: ItemDetail['seasons']): Seasons {
+  const have = new Set(onDisk.filter((s) => s.episodes.length > 0).map((s) => s.number))
+  return known.filter((s) => s.number > 0 && !have.has(s.number))
+}
+
 // A download this sheet started, for the page's ring of the same title
 // (the panel's; the sheet is an item action's, drawn elsewhere).
 const started = new Set<(key: string) => void>()
@@ -77,11 +84,11 @@ export interface DownloadSheetProps {
   onClose: () => void
   /** A download started (the page's ring may follow it). */
   onStarted?: () => void
-  /** A series: x/series/{id}/rest already loaded (the library panel's); absent: asked here. */
-  rest?: SeriesRest
+  /** A library series: its seasons on the server (the old sheet offers only the others). */
+  onDisk?: ItemDetail['seasons']
 }
 
-export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, seasons: given, allowAll: allowGiven, season: first, replace = false, onClose, onStarted, rest: restGiven }: DownloadSheetProps) {
+export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, seasons: given, allowAll: allowGiven, season: first, replace = false, onClose, onStarted, onDisk }: DownloadSheetProps) {
   const t = useT()
   const user = useUser()
   const series = kind === 'series'
@@ -92,11 +99,14 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
     if (known) return
     const ac = new AbortController()
     core.getTitle('series', tmdbId, ac.signal).then(
-      (ti) => setKnown({ seasons: ti.seasons ?? [], real: (ti.seasons ?? []).length > 0 }),
-      () => !ac.signal.aborted && setKnown({ seasons: [], real: false }),
+      (ti) => setKnown({ seasons: onDisk ? missingSeasons(ti.seasons ?? [], onDisk) : (ti.seasons ?? []), real: (ti.seasons ?? []).length > 0 }),
+      // TMDB unavailable: let people pick a number (a library series: the seasons on disk excluded)
+      () => !ac.signal.aborted && setKnown(onDisk ? { seasons: missingSeasons(FALLBACK_SEASONS, onDisk), real: false } : { seasons: [], real: false }),
     )
     return () => ac.abort()
-  }, [known, tmdbId])
+  }, [known, tmdbId, onDisk])
+  // a library series whose every season TMDB lists is on the server (the old sheet has nothing to offer)
+  const allOnServer = Boolean(onDisk && known?.real && known.seasons.length === 0)
   const seasons = known && known.seasons.length > 0 ? known.seasons : FALLBACK_SEASONS
   const allowAll = Boolean(known?.real)
   const [season, setSeason] = useState<number | null>(first ?? null)
@@ -104,7 +114,7 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   const all = series && current === ALL
   // a series' rest: its season list; null while loading and in the old sheet
   const restOn = series && !replace
-  const { state: restState, refresh: refreshRest } = useSeriesRest(tmdbId, restOn, restGiven)
+  const { state: restState, refresh: refreshRest } = useSeriesRest(tmdbId, restOn)
   const rest = restState.status === 'ready' ? restState.rest : null
   const restLoading = restOn && restState.status === 'loading'
 
@@ -298,7 +308,7 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
     return (
       <Sheet
         title={t('item.download.quality.title')}
-        message={t('item.download.quality.message')}
+        message={choosable.length > 0 ? t('item.download.quality.message') : undefined}
         role="dialog"
         size="large"
         busy={restBusy}
@@ -334,7 +344,7 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
                 hint={statusText(t, s)}
                 value={targeted.has(s.season) ? targetText(t, s) : undefined}
                 leading={
-                  mode === 'pick' && selectable(s) ? (
+                  mode !== 'pick' ? undefined : selectable(s) ? (
                     <Checkbox
                       aria-label={name}
                       checked={!unchecked.has(s.season)}
@@ -347,7 +357,12 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
                         })
                       }
                     />
-                  ) : undefined
+                  ) : (
+                    // the box's room, empty: every row's text starts in one column
+                    <div className={styles.checkRoom} aria-hidden inert>
+                      <Checkbox aria-label={name} checked={false} disabled onChange={() => undefined} />
+                    </div>
+                  )
                 }
               />
             )
@@ -379,6 +394,15 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
             {restError}
           </p>
         )}
+      </Sheet>
+    )
+  }
+  if (step === 'ask' && allOnServer) {
+    return (
+      <Sheet title={t('item.download.quality.title')} role="dialog" onCancel={onClose} actions={[{ label: t('common.done'), kind: 'primary', run: onClose }]}>
+        <p className={styles.acquireDone} role="status">
+          <Icon name="checkCircle" size={18} /> {t('item.allSeasonsOnServer')}
+        </p>
       </Sheet>
     )
   }

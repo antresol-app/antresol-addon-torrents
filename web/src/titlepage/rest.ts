@@ -2,7 +2,6 @@
 // words of the «Скачать» sheet's season list over it: the status of a
 // season, what a download of it queues, the button's summary. The server
 // says which seasons are held, running and missing; the sheet only counts.
-import { ApiError } from '@antresol/addon-sdk'
 import { useCallback, useEffect, useState } from 'react'
 import { getSeriesRest } from '../api'
 import type { TFunction } from '../i18n'
@@ -14,26 +13,24 @@ export type RestState =
   /** The old sheet (a season Select): TMDB or the library cannot answer, or the series has no aired season. */
   | { status: 'fallback' }
 
-/** The server cannot tell now (TMDB or the library down): 503 with code «unavailable». */
-export const unavailable = (e: unknown) => e instanceof ApiError && e.status === 503 && e.code === 'unavailable'
-
 /**
- * The rest of series `tmdbId` while `on` (`given`: already loaded, no first
- * request). Any answer without a season, and any failure, is `fallback`:
+ * The rest of series `tmdbId` while `on` (asked when the sheet opens, never
+ * on a page view). Any answer without a season, and any failure (503 «unavailable»:
+ * TMDB or the library down; but also a 500 or no network), is `fallback`:
  * the old sheet works without it. `refresh` asks again (after a POST).
  */
-export function useSeriesRest(tmdbId: number, on: boolean, given?: SeriesRest): { state: RestState; refresh: () => void } {
-  const [state, setState] = useState<RestState>(given ? ready(given) : { status: 'loading' })
+export function useSeriesRest(tmdbId: number, on: boolean): { state: RestState; refresh: () => void } {
+  const [state, setState] = useState<RestState>({ status: 'loading' })
   const [round, setRound] = useState(0)
   useEffect(() => {
-    if (!on || (given && round === 0)) return
+    if (!on) return
     const ac = new AbortController()
     getSeriesRest(tmdbId, ac.signal).then(
       (r) => !ac.signal.aborted && setState(ready(r)),
       () => !ac.signal.aborted && setState({ status: 'fallback' }),
     )
     return () => ac.abort()
-  }, [tmdbId, on, round]) // `given` is the first answer only
+  }, [tmdbId, on, round])
   const refresh = useCallback(() => setRound((n) => n + 1), [])
   return { state, refresh }
 }
@@ -48,13 +45,14 @@ export const selectable = (s: RestSeason) => s.status === 'partial' || s.status 
 /** Anything of the series is held or downloading: «Докачать», else «Скачать». */
 export const heldAny = (r: SeriesRest) => r.seasons.some((s) => s.have + s.pending > 0)
 
-/** What downloading `seasons` asks for: missing episodes of partly held seasons, whole missing seasons. */
+/** What the POST queues for `seasons`: a pack season as one, the others' missing episodes one by one (the server's rule, `pack`). */
 export function workOf(seasons: RestSeason[]): { episodes: number; seasons: number } {
   let episodes = 0
   let whole = 0
   for (const s of seasons) {
-    if (s.status === 'none') whole++
-    else if (s.status === 'partial') episodes += s.missing.length
+    if (!selectable(s)) continue
+    if (s.pack) whole++
+    else episodes += s.missing.length
   }
   return { episodes, seasons: whole }
 }
@@ -92,6 +90,6 @@ export function statusText(t: TFunction, s: RestSeason): string {
   return s.pending > 0 ? `${of}, ${t('rest.status.partialPending', { count: s.pending })}` : of
 }
 
-/** The trailing «→ 4 серии» / «→ весь сезон» of a row a download takes. */
+/** The trailing «→ весь сезон» (a pack) / «→ 4 серии» of a row a download takes. */
 export const targetText = (t: TFunction, s: RestSeason): string =>
-  s.status === 'none' ? t('rest.target.season') : t('rest.target.episodes', { count: s.missing.length })
+  s.pack ? t('rest.target.season') : t('rest.target.episodes', { count: s.missing.length })

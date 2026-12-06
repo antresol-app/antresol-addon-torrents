@@ -478,6 +478,8 @@ export interface RestSeason {
   status: 'have' | 'partial' | 'none' | 'downloading'
   /** Aired episodes nothing holds or downloads: what a download of the rest queues. */
   missing: number[]
+  /** The rest of the season goes as one season download (fully aired, more than half missing); else episode by episode. */
+  pack: boolean
 }
 
 /** GET x/series/{tmdbId}/rest: the series' aired seasons and the quality «the same settings» means. */

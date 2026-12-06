@@ -73,3 +73,7 @@
     justify-content: center;
   }
 }
+/* «Выбрать сезоны»: a row with nothing to choose keeps the checkbox's room (empty) */
+.checkRoom {
+  visibility: hidden;
+}

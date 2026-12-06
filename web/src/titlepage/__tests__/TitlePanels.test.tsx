@@ -1,6 +1,6 @@
 // The addon's panel under the core page's action row (itemPanels): on a
 // title page (item id 0) «Следить» and the pinned release, no «Добавить
-// сезон…»; on a library series «Добавить сезон…» for admins; the follow
+// сезон…»; on a library series «Скачать недостающее…» for adults; the follow
 // state from x/follow/by-tmdb. Moved here from the tests of the
 // old page (ItemDetailFull, Follows.full's title cases).
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,7 +133,7 @@ describe('the title panel on a title page', () => {
   })
 })
 
-describe('«Добавить сезон…» on a library series (admins) when the server cannot tell what is missing', () => {
+describe('a library series: «Скачать недостающее…» (the old «Добавить сезон…» merged into it)', () => {
   async function library(user: { id: number }, answer?: Parameters<typeof serve>[1], t: object = show) {
     const calls = serve(user, answer, { title: t, item: libSeries })
     await signIn(user)
@@ -142,15 +142,15 @@ describe('«Добавить сезон…» on a library series (admins) when t
     return calls
   }
 
-  it('offers only the seasons that are not on the server and downloads the chosen one', async () => {
+  it('when the server cannot tell what is missing: only the seasons not on the server, the chosen one downloaded', async () => {
+    // x/series/77/rest answers {} here (no seasons): the old sheet
     const calls = await library(admin, (url, m) => (url.endsWith(`${X}acquire`) && m === 'POST' ? json({ infoHash: 'a'.repeat(40), fileIndex: 0, streamUrl: '', status: 'downloading' }) : undefined))
     // a library series: «Следить» too
     expect(await screen.findByRole('button', { name: 'Докачивать новые' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Добавить сезон…' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Загрузить на сервер' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Скачать недостающее…' }))
     const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
     // season 1 is on the server: only 2 (one season left: no «Все сезоны»)
-    await userEvent.click(within(sheet).getByRole('button', { name: /^Сезон: / }))
+    await userEvent.click(await within(sheet).findByRole('button', { name: /^Сезон: / }))
     expect(screen.getAllByRole('menuitemradio').map((m) => m.textContent)).toEqual(['2'])
     await userEvent.keyboard('{Escape}')
     await userEvent.click(within(sheet).getByRole('button', { name: 'Скачать' }))
@@ -159,13 +159,14 @@ describe('«Добавить сезон…» on a library series (admins) when t
 
   it('says so when every season is on the server', async () => {
     await library(admin, undefined, { ...show, seasons: [{ number: 1, episodes: 1 }] })
-    await userEvent.click(await screen.findByRole('button', { name: 'Добавить сезон…' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
     expect(await screen.findByText('Все сезоны уже на сервере.')).toBeInTheDocument()
   })
 
-  it('is not offered to an adult who is not the admin, nor to a kid', async () => {
+  it('an adult who is not the admin gets it too', async () => {
     await library(adult)
     expect(await screen.findByRole('button', { name: 'Докачивать новые' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Скачать недостающее…' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Добавить сезон…' })).not.toBeInTheDocument()
   })
 
