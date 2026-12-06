@@ -29,13 +29,13 @@ func TestSeriesRest_Route(t *testing.T) {
 		return acquire.SeriesRest{
 			Seasons: []acquire.RestSeason{
 				{Season: 1, Aired: 10, Have: 10, Status: acquire.RestHave, Missing: []int{}},
-				{Season: 2, Aired: 10, Have: 6, Pending: 1, Status: acquire.RestPartial, Missing: []int{8, 9, 10}, Total: 10, Complete: true},
+				{Season: 2, Aired: 10, Have: 6, Pending: 1, Status: acquire.RestPartial, Missing: []int{8, 9, 10}, Pack: true, Total: 10, Complete: true},
 			},
 			Quality: "720p", QualityFrom: acquire.QualityFromLibrary}, nil
 	})
 	w := do(api, "GET", "/api/series/126308/rest", adultU, "")
-	want := `{"seasons":[{"season":1,"aired":10,"have":10,"pending":0,"status":"have","missing":[]},` +
-		`{"season":2,"aired":10,"have":6,"pending":1,"status":"partial","missing":[8,9,10]}],"quality":"720p","qualityFrom":"library"}`
+	want := `{"seasons":[{"season":1,"aired":10,"have":10,"pending":0,"status":"have","missing":[],"pack":false},` +
+		`{"season":2,"aired":10,"have":6,"pending":1,"status":"partial","missing":[8,9,10],"pack":true}],"quality":"720p","qualityFrom":"library"}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}

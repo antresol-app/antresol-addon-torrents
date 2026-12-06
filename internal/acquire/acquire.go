@@ -259,6 +259,8 @@ type Service struct {
 	direct directJobs
 	// files: metafiles of release previews (release_files.go)
 	files metafileCache
+	// seasonPages: TMDB's season pages GET x/series/{id}/rest read (rest_cache.go)
+	seasonPages seasonCache
 	// tracks: the song counts of partial albums (single_track.go)
 	tracks trackCounts
 	// auto: the automatic switch away from dead releases (autoreplace.go)

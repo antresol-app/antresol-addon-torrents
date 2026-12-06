@@ -323,9 +323,9 @@ func TestSeriesRest_Shape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"seasons":[{"season":1,"aired":10,"have":10,"pending":0,"status":"have","missing":[]},` +
-		`{"season":2,"aired":8,"have":0,"pending":0,"status":"none","missing":[1,2,3,4,5,6,7,8]},` +
-		`{"season":3,"aired":4,"have":0,"pending":0,"status":"none","missing":[1,2,3,4]}],"quality":"1080p","qualityFrom":"default"}`
+	want := `{"seasons":[{"season":1,"aired":10,"have":10,"pending":0,"status":"have","missing":[],"pack":false},` +
+		`{"season":2,"aired":8,"have":0,"pending":0,"status":"none","missing":[1,2,3,4,5,6,7,8],"pack":true},` +
+		`{"season":3,"aired":4,"have":0,"pending":0,"status":"none","missing":[1,2,3,4],"pack":false}],"quality":"1080p","qualityFrom":"default"}`
 	if b != want {
 		t.Fatalf("got  %s\nwant %s", b, want)
 	}
@@ -471,5 +471,87 @@ func TestSeasonGaps_Pack(t *testing.T) {
 	}
 	if g := gs[1]; g.Season != 3 || g.Total != 6 || g.Aired != 4 || g.Complete || g.Pack() {
 		t.Fatalf("an airing season is never a pack: %+v", g)
+	}
+}
+
+// GET's pack is the POST's: a season whose rest goes as one season download
+// says pack, any other goes per episode; the plan of "all" agrees row by row.
+func TestSeriesRest_PackIsWhatThePostQueues(t *testing.T) {
+	// S1: 5 of 10 held (half missing: per episode); S2: 2 of 8 held (more
+	// than half missing, fully aired: a pack); S3 airing, nothing held (per episode)
+	e, _ := restEnv(t, merge(eps(1, rng(1, 5)...), eps(2, 1, 2)))
+	r := e.rest(t, RestExtras{})
+	got := map[int]bool{}
+	for _, s := range r.Seasons {
+		got[s.Season] = s.Pack
+	}
+	if want := map[int]bool{1: false, 2: true, 3: false}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("pack %v, want %v", got, want)
+	}
+	plan := PlanRest(r, true, nil)
+	for _, st := range plan.Queue {
+		if whole := len(st.Episodes) == 0; whole != got[st.Season] {
+			t.Fatalf("season %d: plan whole=%v, GET pack=%v", st.Season, whole, got[st.Season])
+		}
+	}
+	if len(plan.Queue) != 3 {
+		t.Fatalf("plan %+v", plan.Queue)
+	}
+	// nothing held: the fully aired seasons are packs, the airing one is not
+	e, _ = restEnv(t, nil)
+	for _, s := range e.rest(t, RestExtras{}).Seasons {
+		if s.Pack != (s.Season != 3) {
+			t.Fatalf("nothing held, season %d pack=%v", s.Season, s.Pack)
+		}
+	}
+}
+
+// TMDB's season pages are reused for seasonPageTTL: a second GET reads none;
+// a failed page is not kept.
+func TestSeriesRest_SeasonPagesCached(t *testing.T) {
+	e, _ := restEnv(t, nil)
+	var calls atomic.Int32
+	e.svc.o.Metadata = restMeta{seasons: restShow(), seasonCalls: &calls}
+	e.rest(t, RestExtras{})
+	e.rest(t, RestExtras{})
+	if n := calls.Load(); n != 4 {
+		t.Fatalf("%d season pages over two reads, want 4", n)
+	}
+
+	e, _ = restEnv(t, nil)
+	calls.Store(0)
+	e.svc.o.Metadata = restMeta{seasons: restShow(), seasonCalls: &calls, seasonErr: errors.New("tmdb down"), seasonErrForSeason: 2}
+	if _, err := e.svc.SeriesRest(context.Background(), 42, RestExtras{Now: restNow}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	calls.Store(0)
+	e.svc.o.Metadata = restMeta{seasons: restShow(), seasonCalls: &calls}
+	e.rest(t, RestExtras{})
+	if n := calls.Load(); n != 1 { // only the failed season is asked again
+		t.Fatalf("%d season pages after a failure, want 1", n)
+	}
+}
+
+func TestSeasonCache_ExpiresAndKeys(t *testing.T) {
+	var c seasonCache
+	t0 := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
+	c.put([2]int{42, 1}, tmdb.SeasonDetails{Number: 1}, t0)
+	if p, ok := c.get([2]int{42, 1}, t0.Add(seasonPageTTL)); !ok || p.Number != 1 {
+		t.Fatalf("within the TTL: %v %v", p, ok)
+	}
+	if _, ok := c.get([2]int{42, 1}, t0.Add(seasonPageTTL+time.Second)); ok {
+		t.Fatal("kept past the TTL")
+	}
+	if _, ok := c.get([2]int{42, 2}, t0); ok {
+		t.Fatal("another season answered")
+	}
+	if _, ok := c.get([2]int{43, 1}, t0); ok {
+		t.Fatal("another series answered")
+	}
+	for i := 0; i < seasonPageMax+10; i++ {
+		c.put([2]int{1000 + i, 1}, tmdb.SeasonDetails{}, t0.Add(time.Duration(i)*time.Millisecond))
+	}
+	if len(c.m) > seasonPageMax {
+		t.Fatalf("%d pages kept", len(c.m))
 	}
 }

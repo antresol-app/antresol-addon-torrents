@@ -63,6 +63,9 @@ type RestSeason struct {
 	// Missing: the aired episodes nothing holds or downloads, ascending
 	// ([] when none): what a download of the rest would queue.
 	Missing []int `json:"missing"`
+	// Pack: the rest of the season goes as one season download (IsPack),
+	// else episode by episode; what the POST queues for it.
+	Pack bool `json:"pack"`
 
 	// Total: the episodes TMDB lists in the season, aired or not;
 	// Complete: all of them have aired. Not sent.
@@ -70,10 +73,10 @@ type RestSeason struct {
 	Complete bool `json:"-"`
 }
 
-// Pack: the rest of the season is one download (a season pack) and not
+// IsPack: the rest of the season is one download (a season pack) and not
 // episode by episode: the season has fully aired and lacks more than
 // half of its episodes, follow's rule (SeasonGap.Pack).
-func (s RestSeason) Pack() bool {
+func (s RestSeason) IsPack() bool {
 	return SeasonGap{Total: s.Total, Complete: s.Complete, Missing: s.Missing}.Pack()
 }
 
@@ -117,7 +120,7 @@ type RestPlan struct {
 // PlanRest plans the download of st's rest: all of its seasons, or the
 // seasons asked for (once each, in season order). A season is queued by what
 // nothing holds or downloads (its Missing): as one season when it is a pack
-// (RestSeason.Pack, follow's rule), else episode by episode; one with nothing
+// (RestSeason.IsPack, follow's rule), else episode by episode; one with nothing
 // missing is skipped (RestSkipHave, RestSkipDownloading), as is a number that
 // is no season of st (RestSkipUnknown, only when asked for by number).
 func PlanRest(st SeriesRest, all bool, seasons []int) RestPlan {
@@ -144,7 +147,7 @@ func PlanRest(st SeriesRest, all bool, seasons []int) RestPlan {
 			p.Skipped = append(p.Skipped, RestSkip{Season: n, Reason: RestSkipDownloading})
 		case len(s.Missing) == 0:
 			p.Skipped = append(p.Skipped, RestSkip{Season: n, Reason: RestSkipHave})
-		case s.Pack():
+		case s.IsPack():
 			p.Queue = append(p.Queue, RestStep{Season: n})
 		default:
 			p.Queue = append(p.Queue, RestStep{Season: n, Episodes: slices.Clone(s.Missing)})
@@ -273,6 +276,7 @@ func (s *Service) SeriesRest(ctx context.Context, tmdbID int, x RestExtras) (Ser
 		if rs.Missing == nil {
 			rs.Missing = []int{}
 		}
+		rs.Pack = rs.IsPack()
 		switch {
 		case len(g.Missing) == 0 && g.Covered == 0:
 			rs.Status = RestHave
@@ -308,7 +312,7 @@ func (s *Service) restSeasons(ctx context.Context, tmdbID int, counts []tmdb.Sea
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i], errs[i] = s.o.Metadata.Season(ctx, tmdbID, sc.Number)
+			got[i], errs[i] = s.seasonPage(ctx, tmdbID, sc.Number)
 		}()
 	}
 	wg.Wait()
