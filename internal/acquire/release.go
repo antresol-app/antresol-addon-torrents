@@ -101,10 +101,13 @@ type releaseState struct {
 	orphansAt time.Time
 	// libWalks counts the library walks of the orphan passes
 	libWalks atomic.Int32
-	// the count of leftovers Releasable shows, and when it was made
-	prevMu    sync.Mutex
-	previewAt time.Time
-	preview   OrphanResult
+	// now is the clock of the orphan pass (nil: time.Now); tests move it
+	now func() time.Time
+	// left: what the last pass found and did not remove (leftSet: there
+	// was a pass), the count Releasable shows
+	leftMu  sync.Mutex
+	left    OrphanResult
+	leftSet bool
 }
 
 // keepLister is implemented by *torrent.Engine.
@@ -134,9 +137,10 @@ type Releasable struct {
 	// not answer); they are not counted and the release leaves them.
 	Unchecked int `json:"unchecked,omitempty"`
 	// Orphans and OrphanBytes: the leftover names of torrents that are
-	// no longer listed, which the release would remove from the torrents
-	// folder (hard links of library files; the library's own names and
-	// data stay, so the bytes are not freed).
+	// no longer listed that the last hourly pass found in the torrents
+	// folder and did not remove (hard links of library files; the
+	// library's own names and data stay, so the bytes are not freed).
+	// None before the first pass: nothing is walked to answer.
 	Orphans     int   `json:"orphans,omitempty"`
 	OrphanBytes int64 `json:"orphanBytes,omitempty"`
 }
@@ -159,7 +163,8 @@ func (s *Service) Releasable(ctx context.Context) (Releasable, error) {
 			out.Bytes += st.Size
 		}
 	}
-	if o := s.orphanPreview(ctx); o.Files > 0 {
+	// what the last hourly pass left: nothing is walked to answer
+	if o, ok := s.orphanLeft(); ok && o.Files > 0 {
 		out.Orphans, out.OrphanBytes = o.Files, o.Bytes
 	}
 	return out, nil
@@ -214,6 +219,8 @@ func (s *Service) ReleaseSweep(ctx context.Context) int {
 		res, err := s.sweepOrphans(ctx, true)
 		if err != nil {
 			s.log.Warn("leftover torrent copies", "err", err)
+		} else {
+			s.setOrphanLeft(res)
 		}
 		if res.Files > 0 || res.Dirs > 0 {
 			s.log.Info("leftover copies of unlisted torrents removed: the library keeps its files",

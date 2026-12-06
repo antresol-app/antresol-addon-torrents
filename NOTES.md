@@ -1,8 +1,9 @@
 ## Leftover copies of torrents that are gone
 
 - With «Release torrents after download» on, the sweep also removes the leftovers of torrents that are no longer in the list: a file in the torrents folder that is a second name (a hard link) of a library file used to stop the core's media optimizer («File has hard links») for ever. Only the torrents folder's name goes; the library's file and its data stay.
-- Conservative: only regular files in the addon's own torrents folder (no symlinks followed), not owned by any torrent in the list (any state), with another name that is found inside a library folder, untouched for a day. A file with no other name is never touched. Folders left empty are removed, never the torrents folder or a download folder.
-- Looked at once an hour, the library only when there is a candidate. The count «would release now» (`releasable.orphans`, `orphanBytes`) includes them.
+- Conservative: only regular files in the addon's own torrents folder (no symlinks followed, never left), not owned by any torrent in the list (any state; judged by device and inode, not by path), with another name that is found inside a library folder outside the torrents folder (checked again right before the removal), not changed for a day (ctime and mtime). A file with no other name is never touched. Folders left empty are removed, never the torrents folder or a download folder.
+- The addon keeps no record of the names its removed torrents had, so a top-level entry that holds another client's files (`.!qB`, `.parts`, `.torrent`, a `.qbt-import` folder) is left alone and logged.
+- Looked at once an hour, the library only when there is a candidate. `releasable.orphans` / `orphanBytes` is what the last pass found and left (nothing before the first pass; the settings page walks nothing).
 
 ## All seasons from the apps
 
