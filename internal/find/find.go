@@ -52,6 +52,10 @@ type Deps struct {
 	Approve func(ctx context.Context, a addonkit.ApproveRequest) (int, error)
 	// Added (optional): a download was added (the holds go out at once).
 	Added func()
+	// SeriesRest (optional) is the state of a series' rest (acquire.Service's
+	// SeriesRest with the pins' and follows' extras); without it the route
+	// is not served.
+	SeriesRest func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error)
 }
 
 // Register adds the adults' routes to mux (the /api/ routes served once
@@ -65,6 +69,9 @@ func Register(mux *http.ServeMux, d Deps) {
 	mux.Handle("GET /api/acquire/progress/batch", httpx.Adults(http.HandlerFunc(h.titlesProgress)))
 	mux.Handle("POST /api/acquire/cancel", httpx.Adults(http.HandlerFunc(h.cancelTitle)))
 	mux.Handle("POST /api/torrents/{ih}/promote", httpx.Adults(http.HandlerFunc(h.promote)))
+	if d.SeriesRest != nil {
+		mux.Handle("GET /api/series/{tmdbId}/rest", httpx.Adults(http.HandlerFunc(h.seriesRest)))
+	}
 }
 
 // Admin is the admin routes' handlers, for admin.Deps (main mounts every

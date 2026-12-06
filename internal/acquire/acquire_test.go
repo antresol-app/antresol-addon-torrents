@@ -400,6 +400,9 @@ func (fakeMeta) TV(_ context.Context, id int) (tmdb.Details, error) {
 	return tmdb.Details{ID: id, Title: "Сёгун", OriginalTitle: "Shōgun", Year: 2024, Poster: "/dune.jpg", IMDbID: "tt2788316", OriginalLanguage: "en",
 		Seasons: []tmdb.SeasonCount{{Number: 0, Episodes: 3}, {Number: 1, Episodes: 10}, {Number: 2, Episodes: 8}}}, nil
 }
+func (fakeMeta) Season(_ context.Context, _, n int) (tmdb.SeasonDetails, error) {
+	return tmdb.SeasonDetails{Number: n}, nil
+}
 func (fakeMeta) ImageURL(size, p string) string { return "https://img/" + size + p }
 
 type fakeLib struct {

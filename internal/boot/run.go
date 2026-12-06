@@ -250,6 +250,23 @@ func (s *Services) buildTracking(tm follow.TMDB, client *addonkit.Client) {
 	s.Loops = append(s.Loops, s.Follows.Run, func(ctx context.Context) { s.kicks.Run(ctx) })
 }
 
+// RestExtras are what the series' «Докачать остальное» (acquire.SeriesRest)
+// asks of the pins and the follows: the episodes and the quality of the
+// pinned release, the follow's quality. Without TMDB there are no follows,
+// and no follow quality.
+func (s *Services) RestExtras() acquire.RestExtras {
+	var x acquire.RestExtras
+	if s.Pins != nil {
+		x.Covered, x.PinQuality = s.Pins.Covered, s.Pins.Quality
+	}
+	if s.Follows != nil {
+		x.FollowQuality = func(ctx context.Context, tmdbID int64) (string, error) {
+			return s.Follows.Resolution(ctx, follow.KindSeries, tmdbID)
+		}
+	}
+	return x
+}
+
 // libraryFolders are every library folder of /info, all kinds, with each
 // kind's first folder (LibraryRoots) among them.
 func libraryFolders(info addonkit.Info) []string {

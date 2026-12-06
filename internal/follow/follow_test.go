@@ -610,6 +610,32 @@ func TestFollowPassesResolution(t *testing.T) {
 	}
 }
 
+// TestResolutionOfTitle: the quality a title's follow prefers, "" for none or
+// for a title not followed (a film's follow is another title).
+func TestResolutionOfTitle(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	if got, err := e.svc.Resolution(ctx, KindSeries, 42); err != nil || got != "" {
+		t.Fatalf("not followed: %q %v", got, err)
+	}
+	f := e.add("series", 42)
+	if got, err := e.svc.Resolution(ctx, KindSeries, 42); err != nil || got != "" {
+		t.Fatalf("no preference: %q %v", got, err)
+	}
+	if err := e.svc.SetResolution(ctx, f.ID, "2160p"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.SetActive(ctx, f.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.Resolution(ctx, KindSeries, 42); err != nil || got != "2160p" {
+		t.Fatalf("a switched-off follow keeps it: %q %v", got, err)
+	}
+	if got, err := e.svc.Resolution(ctx, KindMovie, 42); err != nil || got != "" {
+		t.Fatalf("a film is another title: %q %v", got, err)
+	}
+}
+
 // TestFollowingIsActiveFollow: Following answers for active follows only.
 func TestFollowingIsActiveFollow(t *testing.T) {
 	ctx := context.Background()

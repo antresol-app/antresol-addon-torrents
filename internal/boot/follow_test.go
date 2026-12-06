@@ -159,6 +159,14 @@ func TestBuild_WiresFollowAndPins(t *testing.T) {
 	if len(s.Loops) != 2 {
 		t.Fatalf("loops %d, want the follows' checks and kicks", len(s.Loops))
 	}
+	// «Докачать остальное» reads the pins and the follows through RestExtras
+	x := s.RestExtras()
+	if x.Covered == nil || x.PinQuality == nil || x.FollowQuality == nil {
+		t.Fatalf("rest extras %+v", x)
+	}
+	if q, err := x.FollowQuality(context.Background(), 42); err != nil || q != "" {
+		t.Fatalf("a series not followed: %q %v", q, err)
+	}
 
 	b2, c2 := realBoot(t, "")
 	s2, err := Build(context.Background(), b2, c2, goldenClient(t), addonkit.Info{})
@@ -168,6 +176,9 @@ func TestBuild_WiresFollowAndPins(t *testing.T) {
 	defer s2.Acq.Close()
 	if s2.Follows != nil || s2.PinActions != nil || s2.Pins == nil || s2.Pins.AfterScan != nil || len(s2.Loops) != 0 {
 		t.Fatalf("without TMDB: follows %v pins %v loops %d", s2.Follows, s2.Pins, len(s2.Loops))
+	}
+	if x := s2.RestExtras(); x.Covered == nil || x.PinQuality == nil || x.FollowQuality != nil {
+		t.Fatalf("rest extras without TMDB: %+v", x)
 	}
 }
 

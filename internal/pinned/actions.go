@@ -241,16 +241,23 @@ func (a *Actions) libraryEpisodes(ctx context.Context, titleID int64) (map[[2]in
 	return out, nil
 }
 
+// seriesPin is the pin of the series tmdbID (false: the title is not
+// tracked or not pinned), with its tracked title.
+func (s *Service) seriesPin(ctx context.Context, tmdbID int64) (tracking.Title, Pin, bool, error) {
+	t, ok, err := s.Tracking.TitleByTMDB(ctx, "series", tmdbID)
+	if err != nil || !ok {
+		return t, Pin{}, false, err
+	}
+	p, ok, err := s.ByTitle(ctx, t.ID)
+	return t, p, ok, err
+}
+
 // Covered says which episodes of a series the title's pin holds (none for
 // a title not tracked or not pinned): follow.Service.Covered, so the
 // follow's own search leaves them to the pin.
 func (s *Service) Covered(ctx context.Context, tmdbID int64) (map[[2]int]bool, error) {
 	out := map[[2]int]bool{}
-	t, ok, err := s.Tracking.TitleByTMDB(ctx, "series", tmdbID)
-	if err != nil || !ok {
-		return out, err
-	}
-	p, ok, err := s.ByTitle(ctx, t.ID)
+	t, p, ok, err := s.seriesPin(ctx, tmdbID)
 	if err != nil || !ok {
 		return out, err
 	}
@@ -262,6 +269,17 @@ func (s *Service) Covered(ctx context.Context, tmdbID int64) (map[[2]int]bool, e
 		out[k] = true
 	}
 	return out, nil
+}
+
+// Quality is the quality of the series' pinned release as its title says it
+// ("1080p"); "" for a title not tracked or not pinned, or a release naming
+// none.
+func (s *Service) Quality(ctx context.Context, tmdbID int64) (string, error) {
+	_, p, ok, err := s.seriesPin(ctx, tmdbID)
+	if err != nil || !ok {
+		return "", err
+	}
+	return p.Quality, nil
 }
 
 // FollowedTitles answers the tracking.titles hook: the titles with an

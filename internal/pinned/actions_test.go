@@ -260,6 +260,19 @@ func TestCoveredIsPinEpisodes(t *testing.T) {
 	}
 }
 
+// TestQualityIsPinQuality: the quality of the title's pinned release; none
+// for a title without a pin or not tracked.
+func TestQualityIsPinQuality(t *testing.T) {
+	ctx := context.Background()
+	a := newActionsEnv(t, 7)
+	if got, err := a.svc.Quality(ctx, 100); err != nil || got != a.pin.Quality || got == "" {
+		t.Fatalf("quality %q (pin %q) %v", got, a.pin.Quality, err)
+	}
+	if got, err := a.svc.Quality(ctx, 555); err != nil || got != "" {
+		t.Fatalf("untracked %q %v", got, err)
+	}
+}
+
 // TestReplaceTellsReplaced: a refresh that replaces the engine's torrent
 // tells Replaced (acquire moves its download record to the new infohash).
 func TestReplaceTellsReplaced(t *testing.T) {

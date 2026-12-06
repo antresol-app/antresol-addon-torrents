@@ -521,6 +521,18 @@ func (s *Service) SetResolution(ctx context.Context, id int64, resolution string
 	return nil
 }
 
+// Resolution is the quality the title's follow prefers (one of Resolutions);
+// "" when the title is not followed or the follow takes the household's
+// release preferences. Switched-off follows count: the choice stays.
+func (s *Service) Resolution(ctx context.Context, kind string, tmdbID int64) (string, error) {
+	var res string
+	err := s.DB.QueryRowContext(ctx, `SELECT resolution FROM follows WHERE kind=? AND tmdb_id=?`, kind, tmdbID).Scan(&res)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return res, err
+}
+
 // Following reports whether a title has an active follow («Докачивать
 // новые»), and its author: its id now and uid (zero = unknown or
 // deleted).
@@ -891,24 +903,11 @@ func (c *check) series(ctx context.Context) error {
 	}
 	// queued downloads count as had: what each release covers (a
 	// whole-series download whose files are not known yet: every season)
-	packs := map[int]bool{}
-	wholeSeries := false
-	for _, p := range pending {
-		if p.Kind != acquire.KindSeries || p.TMDBID != c.f.TMDBID {
-			continue
-		}
-		if p.Season == 0 && p.Episode == 0 {
-			wholeSeries = true
-			continue
-		}
-		if p.Episode == 0 {
-			packs[p.Season] = true
-			continue
-		}
-		for e := p.Episode; e <= max(p.Episode, p.EpisodeEnd); e++ {
-			have[[2]int{p.Season, e}] = true
-		}
+	cover := acquire.CoverOf(pending, c.f.TMDBID)
+	for k := range cover.Episodes {
+		have[k] = true
 	}
+	wholeSeries, packs := cover.Whole, cover.Packs
 	// an episode counts toward its season only if the season has it: a pack
 	// numbered absolutely (S02E113) must not make a season look complete
 	size := map[int]int{}

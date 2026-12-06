@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/admin"
 	"github.com/antresol-app/antresol-addon-torrents/internal/boot"
 	"github.com/antresol-app/antresol-addon-torrents/internal/channelfetch"
@@ -226,8 +227,14 @@ func main() {
 			// them) serve once the holds are with the core
 			// one cache of the profiles' «Языки» for find and the settings
 			profiles := &coreadapt.Profiles{C: core}
+			// what is left of a series to download reads the pins and the
+			// follows too (GET /api/series/{tmdbId}/rest)
+			restExtras := svc.RestExtras()
 			fd := find.Deps{Acquire: find.Service{Service: svc.Acq}, Languages: profiles.Languages,
-				Approve: core.ApproveRequests, Added: pusher.Changed}
+				Approve: core.ApproveRequests, Added: pusher.Changed,
+				SeriesRest: func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error) {
+					return svc.Acq.SeriesRest(ctx, tmdbID, restExtras)
+				}}
 			files, stats := find.Admin(fd)
 			adminAPI.set(admin.Routes(admin.Deps{
 				Acquire: svc.Acq, Sources: svc.Sources, Settings: svc.Settings, NoSeed: svc.NoSeed,

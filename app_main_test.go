@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/find"
 	"github.com/antresol-app/antresol-addon-torrents/internal/followapi"
 	"github.com/antresol-app/antresol-addon-torrents/internal/watch"
@@ -32,6 +33,27 @@ func TestAppRoutes_OnProfilesMux(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		if w.Code != c.code || (c.code == http.StatusOK && !strings.Contains(w.Body.String(), `"id":"watch"`)) {
+			t.Fatalf("GET %s: %d %s", c.path, w.Code, w.Body)
+		}
+	}
+}
+
+// TestSeriesRestRoute_OnProfilesMux: a series' rest (x/series/{tmdbId}/rest)
+// joins the profiles' mux without clashing with the other families' routes,
+// and is not under the admins' /api/admin/.
+func TestSeriesRestRoute_OnProfilesMux(t *testing.T) {
+	mux := profileRoutes(watch.Deps{}, find.Deps{SeriesRest: func(_ context.Context, id int) (acquire.SeriesRest, error) {
+		return acquire.SeriesRest{Seasons: []acquire.RestSeason{}, Quality: "1080p", QualityFrom: acquire.QualityFromDefault}, nil
+	}}, followapi.Deps{})
+	for _, c := range []struct {
+		path string
+		code int
+	}{{"/api/series/42/rest", http.StatusOK}, {"/api/admin/series/42/rest", http.StatusNotFound}} {
+		r := httptest.NewRequest(http.MethodGet, c.path, nil)
+		r.Header.Set(addonkit.UserHeader, `{"id":2,"name":"b","isAdmin":false,"isKid":false,"lang":"ru"}`)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != c.code || (c.code == http.StatusOK && strings.TrimSpace(w.Body.String()) != `{"seasons":[],"quality":"1080p","qualityFrom":"default"}`) {
 			t.Fatalf("GET %s: %d %s", c.path, w.Code, w.Body)
 		}
 	}

@@ -33,6 +33,8 @@ func init() {
 		"Неизвестный фильм или сериал":             "Unknown movie or show",
 		"Такого фильма или сериала нет в TMDB":     "This movie or show isn’t on TMDB",
 		"TMDB сейчас недоступен. Попробуйте позже": "TMDB is unavailable right now. Try again later",
+		// acquire: a series' rest, the library did not answer
+		"Медиатека сейчас недоступна. Попробуйте позже": "The library is unavailable right now. Try again later",
 		// acquire: refusals
 		"Подходящих вариантов не нашлось":                                                  "Couldn’t find a matching option",
 		"Подходящих вариантов не нашлось. Часть источников не ответила — попробуйте позже": "Couldn’t find a matching option. Some sources didn’t respond — try again later",

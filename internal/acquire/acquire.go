@@ -101,6 +101,8 @@ type Metadata interface {
 	SearchTV(ctx context.Context, q string, year int) ([]tmdb.Result, error)
 	Movie(ctx context.Context, id int) (tmdb.Details, error)
 	TV(ctx context.Context, id int) (tmdb.Details, error)
+	// Season is one season of a series with its episodes' air dates.
+	Season(ctx context.Context, tvID, n int) (tmdb.SeasonDetails, error)
 	ImageURL(size, p string) string
 }
 
