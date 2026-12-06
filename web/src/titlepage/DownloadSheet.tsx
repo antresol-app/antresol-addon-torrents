@@ -6,17 +6,23 @@
 // «Выбрать раздачу…» opens the release table (its first row the server's
 // pick, «Закрепить» per row). `replace` (from «Загрузки»: ?replace=1) opens
 // the release table at once and the picked download replaces the running one.
+// A series (not `replace`) asks x/series/{id}/rest first: the season list
+// with what is held, running and missing, «Всё недостающее» or «Выбрать
+// сезоны», the library's quality preselected; the button queues it all with
+// one POST. When the server cannot tell (TMDB or the library down) or the
+// series has no aired season, the old sheet (a season Select) instead.
 import { ApiError, core, Icon, ui, useUser } from '@antresol/addon-sdk'
 import { useEffect, useRef, useState } from 'react'
-import { cancelTitleDownload, pinRelease, streamReleases } from '../api'
+import { cancelTitleDownload, pinRelease, queueSeriesRest, streamReleases } from '../api'
 import { useT } from '../i18n'
 import { usePinned } from '../pinned/PinnedRelease'
 import { releaseLink, ReleaseTable } from '../shared/ReleaseTable'
 import { useAcquire, type AcquireTarget, type ReleaseChoice } from '../shared/useAcquire'
-import type { FollowResolution, Release, ReleaseSearch } from '../types'
+import type { FollowResolution, Release, ReleaseSearch, SeriesRest } from '../types'
+import { heldAny, selectable, statusText, targetText, useSeriesRest, workOf, workOfSteps, workText } from './rest'
 import styles from './TitlePanels.module.css'
 
-const { SegmentedControl, Select, Sheet } = ui
+const { Checkbox, GroupedSection, ListRow, SegmentedControl, Select, Sheet } = ui
 
 /** When TMDB has no season list: let people pick what they know. */
 export const FALLBACK_SEASONS = /* @__PURE__ */ Array.from({ length: 30 }, (_, i) => ({ number: i + 1, episodes: 50 }))
@@ -71,9 +77,11 @@ export interface DownloadSheetProps {
   onClose: () => void
   /** A download started (the page's ring may follow it). */
   onStarted?: () => void
+  /** A series: x/series/{id}/rest already loaded (the library panel's); absent: asked here. */
+  rest?: SeriesRest
 }
 
-export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, seasons: given, allowAll: allowGiven, season: first, replace = false, onClose, onStarted }: DownloadSheetProps) {
+export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, seasons: given, allowAll: allowGiven, season: first, replace = false, onClose, onStarted, rest: restGiven }: DownloadSheetProps) {
   const t = useT()
   const user = useUser()
   const series = kind === 'series'
@@ -94,6 +102,11 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   const [season, setSeason] = useState<number | null>(first ?? null)
   const current = season === ALL && allowAll && series ? ALL : season && seasons.some((s) => s.number === season) ? season : (seasons[0]?.number ?? 1)
   const all = series && current === ALL
+  // a series' rest: its season list; null while loading and in the old sheet
+  const restOn = series && !replace
+  const { state: restState, refresh: refreshRest } = useSeriesRest(tmdbId, restOn, restGiven)
+  const rest = restState.status === 'ready' ? restState.rest : null
+  const restLoading = restOn && restState.status === 'loading'
 
   const [step, setStep] = useState<'ask' | 'releases' | 'done'>(replace ? 'releases' : 'ask')
   const [found, setFound] = useState<FollowResolution[]>([])
@@ -106,11 +119,17 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   const [pinError, setPinError] = useState('')
   const pinned = usePinned(kind, tmdbId)
 
+  // the rest's quality (the library's) is preselected once, unless one was picked by hand
+  const qualityPicked = useRef(false)
+  useEffect(() => {
+    if (rest && !qualityPicked.current) setQuality(rest.quality)
+  }, [rest])
+
   // the search behind the quality step: each answer may add a quality (4K once a source has it)
-  const searchKey = series && !all ? current : -1
+  const searchKey = series && !all && !rest ? current : -1
   const search = useRef<AbortController | null>(null)
   useEffect(() => {
-    if (step !== 'ask' || (series && !known)) return
+    if (step !== 'ask' || (series && !known) || restLoading) return
     setFound([])
     const ac = new AbortController()
     search.current = ac
@@ -121,19 +140,23 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
     }
     streamReleases({ kind, tmdbId, season: searchKey > 0 ? searchKey : undefined }, seen, ac.signal).then(seen, () => undefined)
     return () => ac.abort()
-  }, [step, kind, tmdbId, searchKey, series, known])
+  }, [step, kind, tmdbId, searchKey, series, known, restLoading])
 
   const target: AcquireTarget = { tmdbId, kind, title, poster, backdrop }
   const seasonTarget = series && !all ? { ...target, season: current } : target
   const busy = state.status === 'busy' ? state.mode : null
   const progressQuery = { kind, tmdbId, season: series && !all ? current : undefined }
-  const begun = (ok: boolean) => {
-    if (!ok) return
+  const announce = () => {
     for (const on of started) on(`${kind}:${tmdbId}`)
     onStarted?.()
+  }
+  const begun = (ok: boolean) => {
+    if (!ok) return
+    announce()
     setStep('done')
   }
-  const offered = offeredQualities(found)
+  // a library in 4K keeps 4K on offer before any search found it
+  const offered = offeredQualities(rest?.quality === '2160p' ? [...found, '2160p'] : found)
   const chosen = offered.includes(quality) ? quality : DEFAULT_QUALITY
   const downloadQuality = () => {
     search.current?.abort()
@@ -145,6 +168,65 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
     reset()
     setSheetQuality(chosen)
     setStep('releases')
+  }
+
+  // the rest: «Всё недостающее» (every season with something missing) or the seasons left checked
+  const [mode, setMode] = useState<'all' | 'pick'>('all')
+  const [unchecked, setUnchecked] = useState<ReadonlySet<number>>(new Set())
+  const choosable = rest ? rest.seasons.filter(selectable) : []
+  const targets = mode === 'all' ? choosable : choosable.filter((s) => !unchecked.has(s.season))
+  const targeted = new Set(targets.map((s) => s.season))
+  // a release is picked for one season: «Выбрать сезоны» with exactly one checked
+  const onePick = mode === 'pick' && targets.length === 1 ? targets[0]!.season : null
+  const goLabel =
+    choosable.length === 0
+      ? t('rest.allHave')
+      : targets.length === 0
+        ? t('rest.choose')
+        : t(rest && heldAny(rest) ? 'rest.go.more' : 'rest.go.new', { what: workText(t, workOf(targets)) })
+  // one POST at a time: a second press while it is out sends nothing
+  const posting = useRef(false)
+  const [restBusy, setRestBusy] = useState(false)
+  const [restNote, setRestNote] = useState('')
+  const [restError, setRestError] = useState('')
+  const [doneMessage, setDoneMessage] = useState('')
+  const queueRest = () => {
+    if (posting.current || targets.length === 0) return
+    posting.current = true
+    setRestBusy(true)
+    setRestNote('')
+    setRestError('')
+    search.current?.abort()
+    queueSeriesRest(tmdbId, { seasons: mode === 'all' ? 'all' : targets.map((s) => s.season), quality: chosen })
+      .then(
+        (r) => {
+          // a run of this series is still searching: nothing was added
+          if (r.inFlight?.length) return setRestNote(t('rest.inFlight'))
+          if (!r.queued?.length) {
+            setRestNote(t('rest.nothing'))
+            return refreshRest()
+          }
+          announce()
+          const msg = t('rest.queued', { what: workText(t, workOfSteps(r.queued)) })
+          // the run's limit left some for the next press: the sheet stays, the button too
+          if (r.later > 0) {
+            setRestNote(`${msg} ${t('rest.later')}`)
+            return refreshRest()
+          }
+          setDoneMessage(msg)
+          setStep('done')
+        },
+        (e: unknown) => setRestError(e instanceof ApiError ? e.message : t('app.failedTryAgain')),
+      )
+      .finally(() => {
+        posting.current = false
+        setRestBusy(false)
+      })
+  }
+  const pickOne = () => {
+    if (onePick === null) return
+    setSeason(onePick)
+    openReleases()
   }
   // «Лучшая раздача» keeps the quality asked before the release table (sheetQuality)
   const best: ReleaseChoice | undefined = replace || sheetQuality ? { releaseLink: '', replace: replace || undefined, quality: sheetQuality || undefined } : undefined
@@ -194,9 +276,107 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   if (step === 'done') {
     return (
       <Sheet title={t('item.download.quality.title')} role="dialog" onCancel={onClose} actions={[{ label: t('common.done'), kind: 'primary', run: onClose }]}>
-        {state.status === 'done' && (
+        {(doneMessage || state.status === 'done') && (
           <p className={styles.acquireDone} role="status">
-            <Icon name="checkCircle" size={18} /> {state.message}
+            <Icon name="checkCircle" size={18} /> {doneMessage || (state.status === 'done' && state.message)}
+          </p>
+        )}
+      </Sheet>
+    )
+  }
+  if (step === 'ask' && restLoading) {
+    return (
+      <Sheet title={t('item.download.quality.title')} role="dialog" onCancel={onClose} actions={[{ label: t('common.cancel'), kind: 'cancel', run: onClose }]}>
+        <p className={styles.acquireNote} role="status">
+          {t('rest.loading')}
+        </p>
+      </Sheet>
+    )
+  }
+  if (step === 'ask' && rest) {
+    const pickHint = choosable.length > 0 && onePick === null ? t(mode === 'all' ? 'rest.pickHint.all' : 'rest.pickHint.one') : ''
+    return (
+      <Sheet
+        title={t('item.download.quality.title')}
+        message={t('item.download.quality.message')}
+        role="dialog"
+        size="large"
+        busy={restBusy}
+        onCancel={onClose}
+        actions={[
+          { label: t('common.cancel'), kind: 'cancel', run: onClose },
+          { label: t('item.download.quality.pick'), run: pickOne, disabled: onePick === null },
+          { label: goLabel, kind: 'primary', run: queueRest, disabled: targets.length === 0 },
+        ]}
+      >
+        {choosable.length > 0 && (
+          <SegmentedControl
+            label={t('rest.mode.label')}
+            fill
+            value={mode}
+            onChange={(v) => {
+              setMode(v)
+              setRestNote('')
+            }}
+            segments={[
+              { value: 'all', label: t('rest.mode.all') },
+              { value: 'pick', label: t('rest.mode.pick') },
+            ]}
+          />
+        )}
+        <GroupedSection>
+          {rest.seasons.map((s) => {
+            const name = t('rest.season', { season: s.season })
+            return (
+              <ListRow
+                key={s.season}
+                label={name}
+                hint={statusText(t, s)}
+                value={targeted.has(s.season) ? targetText(t, s) : undefined}
+                leading={
+                  mode === 'pick' && selectable(s) ? (
+                    <Checkbox
+                      aria-label={name}
+                      checked={!unchecked.has(s.season)}
+                      onChange={(on) =>
+                        setUnchecked((had) => {
+                          const next = new Set(had)
+                          if (on) next.delete(s.season)
+                          else next.add(s.season)
+                          return next
+                        })
+                      }
+                    />
+                  ) : undefined
+                }
+              />
+            )
+          })}
+        </GroupedSection>
+        {choosable.length > 0 && (
+          <GroupedSection>
+            <ListRow label={t('rest.quality')} hint={rest.qualityFrom === 'library' && chosen === rest.quality ? t('rest.libraryQuality') : undefined} stack>
+              <SegmentedControl
+                label={t('item.follow.quality.label')}
+                value={chosen}
+                onChange={(v) => {
+                  qualityPicked.current = true
+                  setQuality(v)
+                }}
+                segments={offered.map((r) => ({ value: r, label: r === '2160p' ? '4K' : r }))}
+              />
+            </ListRow>
+          </GroupedSection>
+        )}
+        {pickHint && <p className={styles.acquireNote}>{pickHint}</p>}
+        {restNote && (
+          <p className={styles.acquireNote} role="status">
+            {restNote}
+          </p>
+        )}
+        {restError && (
+          <p className={styles.acquireError} role="alert">
+            {restError}
           </p>
         )}
       </Sheet>

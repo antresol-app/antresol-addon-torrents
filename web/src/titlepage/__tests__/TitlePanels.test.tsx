@@ -133,7 +133,7 @@ describe('the title panel on a title page', () => {
   })
 })
 
-describe('«Добавить сезон…» on a library series (admins)', () => {
+describe('«Добавить сезон…» on a library series (admins) when the server cannot tell what is missing', () => {
   async function library(user: { id: number }, answer?: Parameters<typeof serve>[1], t: object = show) {
     const calls = serve(user, answer, { title: t, item: libSeries })
     await signIn(user)

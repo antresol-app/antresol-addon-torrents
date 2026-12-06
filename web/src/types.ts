@@ -466,6 +466,43 @@ export interface Follow {
 /** The quality «Докачивать новые» prefers ('' = the household's release preferences). */
 export type FollowResolution = '' | '720p' | '1080p' | '2160p'
 
+/** A season of x/series/{tmdbId}/rest: what of it is held, running and missing (aired episodes only). */
+export interface RestSeason {
+  season: number
+  /** Episodes aired by today. */
+  aired: number
+  /** Aired episodes in the library. */
+  have: number
+  /** Aired episodes not in the library that a running or queued download (or the pinned release) covers. */
+  pending: number
+  status: 'have' | 'partial' | 'none' | 'downloading'
+  /** Aired episodes nothing holds or downloads: what a download of the rest queues. */
+  missing: number[]
+}
+
+/** GET x/series/{tmdbId}/rest: the series' aired seasons and the quality «the same settings» means. */
+export interface SeriesRest {
+  seasons: RestSeason[]
+  quality: '720p' | '1080p' | '2160p'
+  qualityFrom: 'library' | 'pinned' | 'follow' | 'default'
+}
+
+/** A download a POST x/series/{tmdbId}/rest queued: a whole season (no episodes) or these episodes. */
+export interface RestStep {
+  season: number
+  episodes?: number[]
+}
+
+/** POST x/series/{tmdbId}/rest: what it queued, left alone, found already running, and left for the next POST. */
+export interface RestResult {
+  queued: RestStep[]
+  skipped: { season: number; reason: 'have' | 'downloading' | 'unknown' }[]
+  /** Non-empty: a run of this series is still searching; nothing was queued. */
+  inFlight: RestStep[]
+  /** Downloads the run's limit left for the next POST. */
+  later: number
+}
+
 /** addon.torrents.follow-checked (every adult): a check finished; the follow says the rest (GET x/follow). */
 export interface FollowChecked {
   followId: number

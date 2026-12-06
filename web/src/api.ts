@@ -31,6 +31,8 @@ import type {
   ReleaseFilesRequest,
   ReleaseProgress,
   ReleaseSearch,
+  RestResult,
+  SeriesRest,
   Source,
   StreamStatus,
   TitleProgress,
@@ -161,6 +163,10 @@ export async function streamReleases(rq: ReleasesQuery, onProgress: (p: ReleaseP
 
 /** «Смотреть сейчас» / «На сервер»: the server picks the release unless the request names one. */
 export const acquire = (req: AcquireRequest, signal?: AbortSignal) => api.post<AcquireResult>('acquire', req, signal)
+/** What of a series is left to download (adults); 503 with code «unavailable» when TMDB or the library cannot answer. */
+export const getSeriesRest = (tmdbId: number, signal?: AbortSignal) => api.get<SeriesRest>(`series/${tmdbId}/rest`, signal)
+/** Queues the rest of a series («all») or of the seasons named, in one quality (idempotent; a run already searching: `inFlight`). */
+export const queueSeriesRest = (tmdbId: number, req: { seasons: 'all' | number[]; quality: string }) => api.post<RestResult>(`series/${tmdbId}/rest`, req)
 /** A title's download progress for the download button's ring; null (204) when nothing is downloading. */
 export const getTitleProgress = async (tq: { kind: string; tmdbId: number; season?: number }, signal?: AbortSignal): Promise<TitleProgress | null> =>
   (await api.get<TitleProgress | undefined>(`acquire/progress${qs({ ...tq })}`, signal)) ?? null

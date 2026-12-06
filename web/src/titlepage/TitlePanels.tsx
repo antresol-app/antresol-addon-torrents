@@ -1,7 +1,8 @@
 // The addon's panel under the action row of an item's and a title's page
 // (itemPanels; on a title page `item.id` is 0 and `title` the TMDB title):
 // the household's pinned release, a stalled download's note, and on a
-// library series «Добавить сезон…» (admins); «Докачивать новые» / «Скачать,
+// library series with anything missing «Скачать недостающее…» (adults; when
+// the server cannot tell what is missing, the old «Добавить сезон…» for admins); «Докачивать новые» / «Скачать,
 // когда выйдет» (the follow from x/follow/by-tmdb) is FollowTile, a button
 // of the action row itself (`inRow`). Moved from the core's
 // ItemDetailFull.tsx. The core draws none of
@@ -19,6 +20,7 @@ import { useTitleProgress } from '../shared/useTitleProgress'
 import { StalledNote } from '../StalledNote'
 import type { FollowResolution } from '../types'
 import { ALL, DownloadSheet, FALLBACK_SEASONS, onDownloadStarted, type Seasons } from './DownloadSheet'
+import { selectable, useSeriesRest } from './rest'
 import { WatchSheet } from './WatchSheet'
 import styles from './TitlePanels.module.css'
 
@@ -223,6 +225,45 @@ export function AddSeason({ item, tmdbId }: { item: ItemDetail; tmdbId: number }
 }
 
 /**
+ * A library series: «Скачать недостающее…» while anything aired is missing
+ * (x/series/{id}/rest; the sheet's season list), nothing when all is held or
+ * downloading. When the server cannot tell (TMDB or the library down, no
+ * aired season), the old «Добавить сезон…» for admins.
+ */
+export function LibraryRest({ item, tmdbId }: { item: ItemDetail; tmdbId: number }) {
+  const t = useT()
+  const user = useUser()
+  const { state, refresh } = useSeriesRest(tmdbId, true)
+  const [sheet, setSheet] = useState(false)
+  if (state.status === 'loading') return null
+  if (state.status === 'fallback') return user?.isAdmin ? <AddSeason item={item} tmdbId={tmdbId} /> : null
+  if (!sheet && !state.rest.seasons.some(selectable)) return null
+  return (
+    <div className={styles.acquire}>
+      <div>
+        <Button size="small" variant="secondary" icon="download" onClick={() => setSheet(true)}>
+          {t('rest.open')}
+        </Button>
+      </div>
+      {sheet && (
+        <DownloadSheet
+          kind="series"
+          tmdbId={tmdbId}
+          title={item.title}
+          poster={item.poster}
+          backdrop={item.backdrop}
+          rest={state.rest}
+          onClose={() => {
+            setSheet(false)
+            refresh()
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/**
  * A running download of a title off the library: the round ring with its
  * menu («Выбрать другую раздачу…», «Отменить загрузку»), and why it makes
  * no headway. ?replace=1 (from «Загрузки») opens «Выбрать другую раздачу…»
@@ -299,11 +340,12 @@ export function TitlePanels({ item, title }: { item: ItemDetail; title?: TitleIn
   if (!user || user.isKid) return null
   const pin = pinTarget(item, title)
   const onTitle = item.id === 0 && Boolean(title)
-  const addSeason = item.id > 0 && item.kind === 'series' && (item.tmdbId ?? 0) > 0 && user.isAdmin
-  if (!pin && !addSeason) return null
+  // a library series: what is missing of it (adults, as «Скачать» off the library)
+  const libraryRest = item.id > 0 && item.kind === 'series' && (item.tmdbId ?? 0) > 0
+  if (!pin && !libraryRest) return null
   return (
     <div className={styles.panel}>
-      {addSeason && <AddSeason item={item} tmdbId={item.tmdbId!} />}
+      {libraryRest && <LibraryRest item={item} tmdbId={item.tmdbId!} />}
       {onTitle && pin && title && <TitleDownload kind={pin.kind} tmdbId={pin.tmdbId} title={title} />}
       {pin && <PinnedPanel key={`${pin.kind}-${pin.tmdbId}`} kind={pin.kind} tmdbId={pin.tmdbId} name={item.title} poster={item.poster} />}
     </div>
