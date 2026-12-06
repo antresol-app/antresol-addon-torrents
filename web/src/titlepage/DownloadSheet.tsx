@@ -50,6 +50,13 @@ export function searchQualities(s: Pick<ReleaseSearch, 'releases'>): FollowResol
 
 export type Seasons = { number: number; episodes: number }[]
 
+/**
+ * The sheet's body scrolls (a phone's height holds the season list, the quality and the buttons,
+ * not also a line under them): an answer that appears at its end is brought into view, or the
+ * press would seem to do nothing.
+ */
+const reveal = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: 'nearest' })
+
 /** Seasons of TMDB `known` that are not on the server (no episodes on disk). */
 export function missingSeasons(known: Seasons, onDisk: ItemDetail['seasons']): Seasons {
   const have = new Set(onDisk.filter((s) => s.episodes.length > 0).map((s) => s.number))
@@ -388,12 +395,12 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
         )}
         {pickHint && <p className={styles.acquireNote}>{pickHint}</p>}
         {restNote && (
-          <p className={styles.acquireNote} role="status">
+          <p ref={reveal} className={styles.acquireNote} role="status">
             {restNote}
           </p>
         )}
         {restError && (
-          <p className={styles.acquireError} role="alert">
+          <p ref={reveal} className={styles.acquireError} role="alert">
             {restError}
           </p>
         )}

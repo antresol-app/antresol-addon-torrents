@@ -253,6 +253,43 @@ describe('the POST’s answers', () => {
   })
 })
 
+describe('the answer under the season list (the sheet body scrolls on a phone)', () => {
+  const scrollIntoView = vi.fn()
+  beforeEach(() => {
+    scrollIntoView.mockClear()
+    Element.prototype.scrollIntoView = scrollIntoView // jsdom has none
+  })
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  const shown = (note: HTMLElement) => {
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+    expect(scrollIntoView.mock.contexts).toContain(note)
+  }
+
+  it('«already searching» is scrolled into view, not left below the fold', async () => {
+    answer = () => json(queued({ queued: [], inFlight: [{ season: 3 }] }))
+    const { sheet } = await open(adult)
+    await userEvent.click(await within(sheet).findByRole('button', { name: 'Докачать: 3 серии + 1 сезон' }))
+    shown(await within(sheet).findByText(/Этот сериал уже ищется/))
+  })
+
+  it('«nothing to add» is scrolled into view', async () => {
+    answer = () => json(queued({ queued: [], skipped: [{ season: 2, reason: 'downloading' }] }))
+    const { sheet } = await open(adult)
+    await userEvent.click(await within(sheet).findByRole('button', { name: 'Докачать: 3 серии + 1 сезон' }))
+    shown(await within(sheet).findByText(/Нечего добавлять/))
+  })
+
+  it('a failed POST’s error is scrolled into view', async () => {
+    answer = () => json({ error: 'Каталог сериалов сейчас недоступен', code: 'unavailable' }, 503)
+    const { sheet } = await open(adult)
+    await userEvent.click(await within(sheet).findByRole('button', { name: 'Докачать: 3 серии + 1 сезон' }))
+    shown(await within(sheet).findByRole('alert'))
+  })
+})
+
 describe('the old sheet when the server cannot tell', () => {
   it('503 «unavailable»: the season Select, «Скачать» downloads that season through x/acquire', async () => {
     rest = json({ error: 'Каталог сериалов сейчас недоступен', code: 'unavailable' }, 503)
