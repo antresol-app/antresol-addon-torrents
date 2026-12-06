@@ -12,7 +12,7 @@
   "author": "Antresol",
   "homepage": "",
   "contract": 1,
-  "minCore": "0.8.38",
+  "minCore": "0.8.42",
   "platforms": {},
   "access": "adults",
   "helpers": [
@@ -77,7 +77,8 @@
         "ru": "Мои загрузки",
         "en": "My downloads"
       },
-      "audience": "adults"
+      "audience": "adults",
+      "personal": true
     }
   ]
 }
