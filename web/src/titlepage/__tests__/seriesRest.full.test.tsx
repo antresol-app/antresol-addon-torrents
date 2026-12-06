@@ -325,16 +325,28 @@ describe('in English', () => {
     await screen.findByRole('heading', { name: 'Сёгун' })
     await userEvent.click(await screen.findByRole('button', { name: 'Download' }))
     const sheet = await screen.findByRole('dialog', { name: 'Download to the server' })
-    expect(await within(sheet).findByRole('button', { name: 'Download the rest: 3 episodes + 1 season' })).toBeEnabled()
+    expect(await within(sheet).findByRole('button', { name: 'Download: 3 episodes + 1 season' })).toBeEnabled()
     expect(row2(sheet)).toHaveTextContent('◐ 6 of 10 episodes, 1 downloading')
     expect(within(sheet).getByText('as already downloaded')).toBeInTheDocument()
     await userEvent.click(within(sheet).getByRole('radio', { name: 'Choose Seasons' }))
     await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Season 2' }))
-    expect(within(sheet).getByRole('button', { name: 'Download the rest: 1 season' })).toBeEnabled()
+    expect(within(sheet).getByRole('button', { name: 'Download: 1 season' })).toBeEnabled()
     expect(restPosts(calls)).toEqual([])
   })
 })
 const row2 = (sheet: HTMLElement) => within(sheet).getByText('Season 2').closest('li') as HTMLElement
+
+describe('the button’s words fit a phone', () => {
+  // the sheet's primary button is one line: 340 px at 390 px, room for about 36 characters before «…»
+  const ROOM = 36
+  const big = { episodes: 99, seasons: 10 }
+  it.each(['ru', 'en'] as const)('%s: «Докачать/Скачать: 99 episodes + 10 seasons» is not cut off', (lang) => {
+    const t = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(lang, k, v)
+    for (const key of ['rest.go.more', 'rest.go.new'] as const) {
+      expect(translate(lang, key, { what: workText(t, big) }).length).toBeLessThanOrEqual(ROOM)
+    }
+  })
+})
 
 describe('plurals', () => {
   const ru = (key: Parameters<typeof translate>[1], count: number) => translate('ru', key, { count })

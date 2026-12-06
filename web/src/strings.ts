@@ -1056,7 +1056,7 @@ const en: Record<Key, Entry> = {
   "rest.allHave": "All Downloaded",
   "rest.choose": "Check Seasons",
   "rest.episodes": { one: "{count} episode", other: "{count} episodes" },
-  "rest.go.more": "Download the rest: {what}",
+  "rest.go.more": "Download: {what}",
   "rest.go.new": "Download: {what}",
   "rest.inFlight": "This series is already being searched: wait for its downloads to show up, then tap again if anything is left.",
   "rest.later": "The rest comes with the next tap, once these downloads show up.",
