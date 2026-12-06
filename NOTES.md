@@ -1,3 +1,9 @@
+## Leftover copies of torrents that are gone
+
+- With «Release torrents after download» on, the sweep also removes the leftovers of torrents that are no longer in the list: a file in the torrents folder that is a second name (a hard link) of a library file used to stop the core's media optimizer («File has hard links») for ever. Only the torrents folder's name goes; the library's file and its data stay.
+- Conservative: only regular files in the addon's own torrents folder (no symlinks followed), not owned by any torrent in the list (any state), with another name that is found inside a library folder, untouched for a day. A file with no other name is never touched. Folders left empty are removed, never the torrents folder or a download folder.
+- Looked at once an hour, the library only when there is a candidate. The count «would release now» (`releasable.orphans`, `orphanBytes`) includes them.
+
 ## All seasons from the apps
 
 - «Download» in the native apps now offers «All Seasons» in the season step of a series with more than one season (the web page had it already). After the quality, the step lists packs of several seasons to pick by hand, and «Best release of each season» as the first row.

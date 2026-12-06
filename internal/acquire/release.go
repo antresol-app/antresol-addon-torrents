@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/comics"
@@ -32,6 +33,10 @@ import (
 // library's: each selected video and audio file is a library file bound to
 // the torrent's ref, and what else was selected is small (the .nfo, covers,
 // subtitles). Nothing here touches the engine's no-seeding setting.
+//
+// The sweep also takes the leftovers of torrents that are no longer in the
+// list: names in the torrents folder that are a second name of a library
+// file (release_orphans.go), at most once an hour.
 
 // releaseEvery spaces the sweeps of Run: a finished download is released
 // within about this long of being put into the library.
@@ -91,6 +96,15 @@ func (s *Service) SetReleasePolicy(p ReleasePolicy) { s.releasePolicy.Store(&p) 
 // releaseState is the service's release bookkeeping.
 type releaseState struct {
 	sweep sync.Mutex // one sweep or manual release at a time
+
+	// orphansAt: when the sweep last ran the orphan pass (sweep held)
+	orphansAt time.Time
+	// libWalks counts the library walks of the orphan passes
+	libWalks atomic.Int32
+	// the count of leftovers Releasable shows, and when it was made
+	prevMu    sync.Mutex
+	previewAt time.Time
+	preview   OrphanResult
 }
 
 // keepLister is implemented by *torrent.Engine.
@@ -119,6 +133,12 @@ type Releasable struct {
 	// Unchecked: torrents whose check failed (the library or the core did
 	// not answer); they are not counted and the release leaves them.
 	Unchecked int `json:"unchecked,omitempty"`
+	// Orphans and OrphanBytes: the leftover names of torrents that are
+	// no longer listed, which the release would remove from the torrents
+	// folder (hard links of library files; the library's own names and
+	// data stay, so the bytes are not freed).
+	Orphans     int   `json:"orphans,omitempty"`
+	OrphanBytes int64 `json:"orphanBytes,omitempty"`
 }
 
 // Releasable counts the torrents the automatic release would take, the
@@ -139,12 +159,17 @@ func (s *Service) Releasable(ctx context.Context) (Releasable, error) {
 			out.Bytes += st.Size
 		}
 	}
+	if o := s.orphanPreview(ctx); o.Files > 0 {
+		out.Orphans, out.OrphanBytes = o.Files, o.Bytes
+	}
 	return out, nil
 }
 
 // ReleaseSweep releases every torrent the rules allow, when the setting is
 // on (the monitor's tick); it answers how many it released. It also asks
-// the core again to unbind the refs an earlier release could not.
+// the core again to unbind the refs an earlier release could not. After
+// the torrents it runs the orphan pass (leftover names of torrents that
+// left the list; at most once an hour), which it logs but does not count.
 func (s *Service) ReleaseSweep(ctx context.Context) int {
 	s.rel.sweep.Lock()
 	defer s.rel.sweep.Unlock()
@@ -183,6 +208,17 @@ func (s *Service) ReleaseSweep(ctx context.Context) int {
 		}
 		n++
 		s.log.Info("finished torrent released: its files stay in the library", "infohash", st.InfoHash)
+	}
+	if ctx.Err() == nil && time.Since(s.rel.orphansAt) >= orphanEvery {
+		s.rel.orphansAt = time.Now()
+		res, err := s.sweepOrphans(ctx, true)
+		if err != nil {
+			s.log.Warn("leftover torrent copies", "err", err)
+		}
+		if res.Files > 0 || res.Dirs > 0 {
+			s.log.Info("leftover copies of unlisted torrents removed: the library keeps its files",
+				"files", res.Files, "bytes", res.Bytes, "folders", res.Dirs)
+		}
 	}
 	return n
 }
