@@ -45,6 +45,9 @@ type VideoStream struct {
 	// FieldOrder is ffprobe's field_order ("progressive", "tt", "bb", "tb",
 	// "bt", "unknown"); "" in probe-cache rows made before it was recorded.
 	FieldOrder string `json:",omitempty"`
+	// FrameRate is the average frames a second (ffprobe's avg_frame_rate);
+	// 0 when unknown and in probe-cache rows made before it was recorded.
+	FrameRate float64 `json:",omitempty"`
 }
 
 // Interlaced: the picture is stored as fields (top or bottom first). An
@@ -145,6 +148,7 @@ type ffprobeOut struct {
 		Height        int               `json:"height"`
 		ColorTransfer string            `json:"color_transfer"`
 		FieldOrder    string            `json:"field_order"`
+		AvgFrameRate  string            `json:"avg_frame_rate"`
 		BitRate       string            `json:"bit_rate"`
 		PixFmt        string            `json:"pix_fmt"`
 		RawBits       string            `json:"bits_per_raw_sample"`
@@ -332,6 +336,18 @@ func ProbeAudioFile(ctx context.Context, ffprobe, path string) (ProbeResult, err
 	return parseProbe(out, path)
 }
 
+// frameRate reads ffprobe's "num/den" frames a second; 0 when it names none
+// ("0/0").
+func frameRate(s string) float64 {
+	num, den, ok := strings.Cut(s, "/")
+	n, err := strconv.ParseUint(num, 10, 32)
+	d, derr := strconv.ParseUint(den, 10, 32)
+	if !ok || err != nil || derr != nil || d == 0 {
+		return 0
+	}
+	return float64(n) / float64(d)
+}
+
 func parseProbe(js []byte, path string) (ProbeResult, error) {
 	var o ffprobeOut
 	if err := json.Unmarshal(js, &o); err != nil {
@@ -366,7 +382,7 @@ func parseProbe(js []byte, path string) (ProbeResult, error) {
 				Index: s.Index, Codec: s.CodecName, Profile: s.Profile, Width: s.Width, Height: s.Height,
 				HDR:     s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67",
 				BitRate: br, PixFmt: s.PixFmt, BitDepth: bitDepth(s.RawBits, s.PixFmt), CodecTag: s.CodecTag,
-				ColorTransfer: s.ColorTransfer, FieldOrder: s.FieldOrder,
+				ColorTransfer: s.ColorTransfer, FieldOrder: s.FieldOrder, FrameRate: frameRate(s.AvgFrameRate),
 			}
 			for _, d := range s.SideData {
 				if d.Type == sideDolbyVision {
