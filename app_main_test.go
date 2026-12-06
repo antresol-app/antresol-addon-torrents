@@ -58,3 +58,24 @@ func TestSeriesRestRoute_OnProfilesMux(t *testing.T) {
 		}
 	}
 }
+
+// TestSeriesRestQueue_OnProfilesMux: the POST of a series' rest joins the
+// profiles' mux beside the GET (the mux panics on a clash); not under the
+// admins' /api/admin/.
+func TestSeriesRestQueue_OnProfilesMux(t *testing.T) {
+	mux := profileRoutes(watch.Deps{}, find.Deps{SeriesRest: func(_ context.Context, id int) (acquire.SeriesRest, error) {
+		return acquire.SeriesRest{Seasons: []acquire.RestSeason{}, Quality: "1080p", QualityFrom: acquire.QualityFromDefault}, nil
+	}}, followapi.Deps{})
+	for _, c := range []struct {
+		path string
+		code int
+	}{{"/api/series/42/rest", http.StatusOK}, {"/api/admin/series/42/rest", http.StatusNotFound}} {
+		r := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(`{"seasons":"all"}`))
+		r.Header.Set(addonkit.UserHeader, `{"id":2,"name":"b","isAdmin":false,"isKid":false,"lang":"ru"}`)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != c.code || (c.code == http.StatusOK && strings.TrimSpace(w.Body.String()) != `{"queued":[],"skipped":[],"inFlight":[]}`) {
+			t.Fatalf("POST %s: %d %s", c.path, w.Code, w.Body)
+		}
+	}
+}

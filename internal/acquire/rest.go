@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,94 @@ type SeriesRest struct {
 	Seasons     []RestSeason `json:"seasons"`
 	Quality     string       `json:"quality"`
 	QualityFrom string       `json:"qualityFrom"`
+}
+
+// Why a season is left alone by the download of the rest (RestSkip.Reason).
+const (
+	RestSkipHave        = RestHave        // the library has all of it
+	RestSkipDownloading = RestDownloading // all that is left downloads
+	RestSkipUnknown     = "unknown"       // not a season of the rest (the specials, none has aired, none such)
+)
+
+// RestStep is what one season's share of a download of the rest is:
+// the whole season as one download (no Episodes), or the listed episodes
+// one by one.
+type RestStep struct {
+	Season   int   `json:"season"`
+	Episodes []int `json:"episodes,omitempty"`
+}
+
+// RestSkip is a season a download of the rest leaves alone, and why.
+type RestSkip struct {
+	Season int    `json:"season"`
+	Reason string `json:"reason"`
+}
+
+// RestPlan is what a download of the rest queues, in season order, and
+// what it leaves alone (both lists, never null).
+type RestPlan struct {
+	Queue   []RestStep `json:"queued"`
+	Skipped []RestSkip `json:"skipped"`
+}
+
+// PlanRest plans the download of st's rest: all of its seasons, or the
+// seasons asked for (once each, in season order). A season is queued by what
+// nothing holds or downloads (its Missing): as one season when it is a pack
+// (RestSeason.Pack, follow's rule), else episode by episode; one with nothing
+// missing is skipped (RestSkipHave, RestSkipDownloading), as is a number that
+// is no season of st (RestSkipUnknown, only when asked for by number).
+func PlanRest(st SeriesRest, all bool, seasons []int) RestPlan {
+	by := make(map[int]RestSeason, len(st.Seasons))
+	for _, s := range st.Seasons {
+		by[s.Season] = s
+	}
+	want := slices.Clone(seasons)
+	if all {
+		want = want[:0]
+		for _, s := range st.Seasons {
+			want = append(want, s.Season)
+		}
+	}
+	sort.Ints(want)
+	want = slices.Compact(want)
+	p := RestPlan{Queue: []RestStep{}, Skipped: []RestSkip{}}
+	for _, n := range want {
+		s, ok := by[n]
+		switch {
+		case !ok:
+			p.Skipped = append(p.Skipped, RestSkip{Season: n, Reason: RestSkipUnknown})
+		case len(s.Missing) == 0 && s.Pending > 0:
+			p.Skipped = append(p.Skipped, RestSkip{Season: n, Reason: RestSkipDownloading})
+		case len(s.Missing) == 0:
+			p.Skipped = append(p.Skipped, RestSkip{Season: n, Reason: RestSkipHave})
+		case s.Pack():
+			p.Queue = append(p.Queue, RestStep{Season: n})
+		default:
+			p.Queue = append(p.Queue, RestStep{Season: n, Episodes: slices.Clone(s.Missing)})
+		}
+	}
+	return p
+}
+
+// Requests are the acquisitions of the step for the series tmdbID: the
+// ordinary download of a season, or of an episode, in the quality asked (as
+// the quality and as the resolution the pick ranks by), searched in the
+// background (one acquisition runs the pick, the voice-over order, the
+// household's release preferences and the title's lock as any other). The
+// caller adds the profile.
+func (s RestStep) Requests(tmdbID int, quality string) []AcquireRequest {
+	one := func(episode int) AcquireRequest {
+		return AcquireRequest{TMDBID: tmdbID, Kind: KindSeries, Season: s.Season, Episode: episode, Mode: ModeDownload,
+			Quality: quality, Resolution: quality, Background: true}
+	}
+	if len(s.Episodes) == 0 {
+		return []AcquireRequest{one(0)}
+	}
+	out := make([]AcquireRequest, 0, len(s.Episodes))
+	for _, e := range s.Episodes {
+		out = append(out, one(e))
+	}
+	return out
 }
 
 // RestExtras are what the household's other services tell of a series (each

@@ -71,6 +71,8 @@ func Register(mux *http.ServeMux, d Deps) {
 	mux.Handle("POST /api/torrents/{ih}/promote", httpx.Adults(http.HandlerFunc(h.promote)))
 	if d.SeriesRest != nil {
 		mux.Handle("GET /api/series/{tmdbId}/rest", httpx.Adults(http.HandlerFunc(h.seriesRest)))
+		rest := &restHandlers{handlers: h, runs: newRestRuns()}
+		mux.Handle("POST /api/series/{tmdbId}/rest", httpx.Adults(http.HandlerFunc(rest.queue)))
 	}
 }
 
