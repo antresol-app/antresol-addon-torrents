@@ -110,13 +110,16 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   const seasons = known && known.seasons.length > 0 ? known.seasons : FALLBACK_SEASONS
   const allowAll = Boolean(known?.real)
   const [season, setSeason] = useState<number | null>(first ?? null)
-  const current = season === ALL && allowAll && series ? ALL : season && seasons.some((s) => s.number === season) ? season : (seasons[0]?.number ?? 1)
-  const all = series && current === ALL
   // a series' rest: its season list; null while loading and in the old sheet
   const restOn = series && !replace
   const { state: restState, refresh: refreshRest } = useSeriesRest(tmdbId, restOn)
   const rest = restState.status === 'ready' ? restState.rest : null
   const restLoading = restOn && restState.status === 'loading'
+  // a season of the rest's list counts too: `seasons` of a library series
+  // leaves out those with episodes on disk, a partly held one among them
+  const offeredSeason = (n: number) => seasons.some((s) => s.number === n) || Boolean(rest?.seasons.some((s) => s.season === n))
+  const current = season === ALL && allowAll && series ? ALL : season && offeredSeason(season) ? season : (seasons[0]?.number ?? 1)
+  const all = series && current === ALL
 
   const [step, setStep] = useState<'ask' | 'releases' | 'done'>(replace ? 'releases' : 'ask')
   const [found, setFound] = useState<FollowResolution[]>([])

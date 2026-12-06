@@ -345,6 +345,25 @@ describe('«Скачать недостающее…» on a library series', () 
     expect(screen.queryByRole('button', { name: 'Добавить сезон…' })).not.toBeInTheDocument()
   })
 
+  it('«Выбрать раздачу…» opens the season left checked, a partly held one too (S1 held, S2 partly, S3 missing)', async () => {
+    rest = {
+      seasons: [season(1, { have: 10, status: 'have', missing: [] }), season(2, { have: 6, status: 'partial', missing: [7, 8, 9, 10] }), season(3, { aired: 8, missing: range(1, 8), pack: true })],
+      quality: '1080p',
+      qualityFrom: 'library',
+    }
+    const libWithTwo = { ...libSeries, seasons: [...libSeries.seasons, { ...libSeries.seasons[0]!, id: 21, number: 2, title: 'Сезон 2' }] }
+    const calls = serve(adult, addon as never, { title: show, item: libWithTwo })
+    await signIn(adult)
+    renderAt('/item/10')
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
+    await userEvent.click(await within(sheet).findByRole('radio', { name: 'Выбрать сезоны' }))
+    await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Сезон 3' }))
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Выбрать раздачу…' }))
+    expect(await screen.findByRole('dialog', { name: 'Раздачи: Сёгун, сезон 2' })).toBeInTheDocument()
+    await waitFor(() => expect(calls.some((c) => c.url.includes(`${X}releases`) && new URL(c.url, 'http://x').searchParams.get('season') === '2')).toBe(true))
+  })
+
   it('nothing missing: the sheet says «Всё уже скачано»', async () => {
     rest = everything
     await library(admin)
