@@ -74,7 +74,7 @@ func TestSeriesRestQueue_OnProfilesMux(t *testing.T) {
 		r.Header.Set(addonkit.UserHeader, `{"id":2,"name":"b","isAdmin":false,"isKid":false,"lang":"ru"}`)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-		if w.Code != c.code || (c.code == http.StatusOK && strings.TrimSpace(w.Body.String()) != `{"queued":[],"skipped":[],"inFlight":[]}`) {
+		if w.Code != c.code || (c.code == http.StatusOK && strings.TrimSpace(w.Body.String()) != `{"queued":[],"skipped":[],"inFlight":[],"later":0}`) {
 			t.Fatalf("POST %s: %d %s", c.path, w.Code, w.Body)
 		}
 	}

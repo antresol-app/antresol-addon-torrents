@@ -16,8 +16,13 @@ import (
 // phone, a run) is not a second fan-out to every tracker with its logins.
 // What is cached is the source's raw answer; scoring, deduplication and the
 // preferences are applied to it each time, so they are never stale.
+//
+// A run of searches that says so (Reuse) trusts an answer for reuseTTL, long
+// enough for the episodes of a season to be asked one after another, and
+// background ones among them use the cache too.
 const (
 	searchTTL      = 90 * time.Second
+	reuseTTL       = 30 * time.Minute
 	searchCacheMax = 64
 )
 
@@ -50,15 +55,21 @@ func searchKey(s Source, q SearchRequest, queries []string) string {
 // cachedSearch is searchSource for a search a person waits for. Background
 // searches (they must see a source's present state, and a paused one's
 // pause) and settling ones (a start does not take old answers) go straight
-// to the source, and only an answer without an error is kept.
+// to the source unless they are of a run that reuses answers (Reuse), and
+// only an answer without an error is kept.
 func (m *Manager) cachedSearch(ctx context.Context, s Source, q SearchRequest, queries []string) ([]Result, error) {
-	if IsBackground(ctx) || Settling(ctx) {
+	reuse := Reusing(ctx)
+	if (IsBackground(ctx) && !reuse) || Settling(ctx) {
 		return m.searchSource(ctx, s, q, queries)
+	}
+	ttl := searchTTL
+	if reuse {
+		ttl = reuseTTL
 	}
 	c, key := &m.searches, searchKey(s, q, queries)
 	for {
 		c.mu.Lock()
-		if a, ok := c.answers[key]; ok && m.now().Sub(a.at) < searchTTL {
+		if a, ok := c.answers[key]; ok && m.now().Sub(a.at) < ttl {
 			c.mu.Unlock()
 			return slices.Clone(a.results), nil
 		}
@@ -94,14 +105,14 @@ func (m *Manager) cachedSearch(ctx context.Context, s Source, q SearchRequest, q
 	}
 }
 
-// keep stores an answer, dropping the expired ones and, when full, the
-// oldest. c.mu must be held.
+// keep stores an answer, dropping the expired ones (those a reusing run
+// trusts, reuseTTL, are kept) and, when full, the oldest. c.mu must be held.
 func (c *searchCache) keep(key string, results []Result, now time.Time) {
 	if c.answers == nil {
 		c.answers = map[string]cachedAnswer{}
 	}
 	for k, a := range c.answers {
-		if now.Sub(a.at) >= searchTTL {
+		if now.Sub(a.at) >= reuseTTL {
 			delete(c.answers, k)
 		}
 	}

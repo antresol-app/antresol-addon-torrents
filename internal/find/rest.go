@@ -11,6 +11,7 @@ import (
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
+	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -62,6 +63,27 @@ const restRunTimeout = 2 * time.Hour
 // maxRestSeasons is the most seasons one POST names.
 const maxRestSeasons = 100
 
+// defaultRestPause is the least time between the starts of two acquisitions
+// of a run (Deps.RestPause); follow keeps ten seconds between searches, a
+// person is waiting here.
+const defaultRestPause = 2 * time.Second
+
+// restMaxRequests bounds the downloads one run makes (a season is one, an
+// episode is one), as follow's check starts at most ten: what is over is
+// told in the answer's "later" and comes with the next POST.
+var restMaxRequests = 40
+
+// restGap is Deps.RestPause with its default.
+func (d Deps) restGap() time.Duration {
+	switch {
+	case d.RestPause < 0:
+		return 0
+	case d.RestPause == 0:
+		return defaultRestPause
+	}
+	return d.RestPause
+}
+
 // restBody is the POST's body: the seasons («Всё недостающее»: "all";
 // «Выбрать сезоны»: their numbers) and the quality to download in (one of
 // 720p, 1080p, 2160p; none: the one GET tells).
@@ -93,11 +115,13 @@ func (s restSeasons) ok() bool { return s.all || (len(s.list) > 0 && len(s.list)
 
 // restAnswer is what a POST tells: what it queued (the seasons whose releases
 // the server is now searching for: they appear in the downloads as each is
-// found), the seasons it left alone and why, and, when a run of the title is
-// in flight already, what that run does (then nothing else was queued).
+// found), the seasons it left alone and why, when a run of the title is in
+// flight already what that run does (then nothing else was queued), and how
+// many downloads (seasons, episodes) a run's limit left for the next POST.
 type restAnswer struct {
 	acquire.RestPlan
 	InFlight []acquire.RestStep `json:"inFlight"`
+	Later    int                `json:"later"`
 }
 
 // restHandlers are the handlers of the series' rest that keep the runs in
@@ -114,6 +138,9 @@ type restHandlers struct {
 type restRuns struct {
 	mu sync.Mutex
 	m  map[int]*restRun
+	// gap and next: the starts of acquisitions are gap apart, of all runs
+	gap  time.Duration
+	next time.Time
 }
 
 // restRun is one run: ready is closed once its steps are known (it queued
@@ -123,7 +150,30 @@ type restRun struct {
 	steps []acquire.RestStep
 }
 
-func newRestRuns() *restRuns { return &restRuns{m: map[int]*restRun{}} }
+func newRestRuns(gap time.Duration) *restRuns { return &restRuns{m: map[int]*restRun{}, gap: gap} }
+
+// pace waits for the turn of an acquisition's start: the starts of all runs
+// are gap apart (a run that comes to an idle server starts at once).
+func (g *restRuns) pace(ctx context.Context) error {
+	if g.gap <= 0 {
+		return ctx.Err()
+	}
+	g.mu.Lock()
+	at := time.Now()
+	if g.next.After(at) {
+		at = g.next
+	}
+	g.next = at.Add(g.gap)
+	g.mu.Unlock()
+	t := time.NewTimer(time.Until(at))
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // claim is the series' run: a new one (mine) or the one in flight.
 func (g *restRuns) claim(tmdbID int) (run *restRun, mine bool) {
@@ -168,14 +218,17 @@ func (g *restRuns) end(tmdbID int, run *restRun) {
 // background after the answer, which comes at once:
 //
 //	{"queued":[{"season":2,"episodes":[8,9,10]},{"season":3}],
-//	 "skipped":[{"season":1,"reason":"have"}],"inFlight":[]}
+//	 "skipped":[{"season":1,"reason":"have"}],"inFlight":[],"later":0}
 //
 // skipped's reasons: have, downloading, unknown (no such season to
 // download). A second POST of the series while a run is in flight queues
-// nothing: {"queued":[],"skipped":[],"inFlight":[the run's queued]}; once
-// it ends, the state tells what was queued is downloading, so a repeat
-// queues nothing. Any adult profile, as the download itself; errors as the GET's
-// (400 for a bad body or quality).
+// nothing: {"queued":[],"skipped":[],"inFlight":[the run's queued],"later":0};
+// once it ends, the state tells what was queued is downloading, so a repeat
+// queues nothing. A run is paced and bounded (Deps.RestPause,
+// restMaxRequests): its trackers are asked once per season, the acquisitions
+// start seconds apart, and what is over the limit is "later": the number of
+// downloads the next POST takes. Any adult profile, as the download itself;
+// errors as the GET's (400 for a bad body or quality).
 func (h *restHandlers) queue(w http.ResponseWriter, r *http.Request) {
 	id, ok := httpx.IDParam(w, r, "tmdbId")
 	if !ok {
@@ -217,15 +270,19 @@ func (h *restHandlers) queue(w http.ResponseWriter, r *http.Request) {
 
 // start plans the run the request claimed and hands it to the background.
 func (h *restHandlers) start(w http.ResponseWriter, r *http.Request, tmdbID int, run *restRun, in restBody) {
-	var steps []acquire.RestStep
-	defer func() { h.runs.settle(tmdbID, run, steps) }() // nothing to run: the series is free again
+	settled := false
+	defer func() {
+		if !settled {
+			h.runs.settle(tmdbID, run, nil) // nothing to run (or a panic): the series is free again
+		}
+	}()
 	st, err := h.SeriesRest(r.Context(), tmdbID)
 	if err != nil {
 		h.restErr(w, r, int64(tmdbID), err)
 		return
 	}
-	plan := acquire.PlanRest(st, in.Seasons.all, in.Seasons.list)
-	ans := restAnswer{RestPlan: plan, InFlight: []acquire.RestStep{}}
+	plan, later := acquire.PlanRest(st, in.Seasons.all, in.Seasons.list).Limit(restMaxRequests)
+	ans := restAnswer{RestPlan: plan, InFlight: []acquire.RestStep{}, Later: later}
 	if len(plan.Queue) == 0 {
 		addonkit.WriteJSON(w, http.StatusOK, ans)
 		return
@@ -234,28 +291,41 @@ func (h *restHandlers) start(w http.ResponseWriter, r *http.Request, tmdbID int,
 	if quality == "" {
 		quality = st.Quality
 	}
-	steps = plan.Queue
 	u, mine := user(r), h.myLanguages(r)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), restRunTimeout)
+	// the run is not the request's; its searches reuse the trackers' answers
+	// of a season (they differ in nothing but the episode)
+	ctx, cancel := context.WithTimeout(indexer.Reuse(context.WithoutCancel(r.Context())), restRunTimeout)
+	settled = true
+	h.runs.settle(tmdbID, run, plan.Queue) // from now on a POST is answered with what is in flight
 	go func() {
 		defer cancel()
 		defer h.runs.end(tmdbID, run)
-		h.run(ctx, u, mine, tmdbID, steps, quality)
+		h.run(ctx, u, mine, tmdbID, plan.Queue, quality)
 	}()
 	addonkit.WriteJSON(w, http.StatusOK, ans)
 }
 
-// run acquires the steps in turn; one that finds no release is logged and
-// the rest go on (the next POST wants it again).
+// run acquires the steps in turn, a pause apart; one that finds no release is
+// logged and the rest go on (the next POST wants it again). Sources that do
+// not answer end the run: every further search would ask them again.
 func (h *restHandlers) run(ctx context.Context, u addonkit.User, mine []string, tmdbID int, steps []acquire.RestStep, quality string) {
+	var reqs []acquire.AcquireRequest
 	for _, s := range steps {
-		for _, req := range s.Requests(tmdbID, quality) {
-			if ctx.Err() != nil {
-				return
-			}
-			if _, err := h.acquireAs(ctx, u, mine, req); err != nil {
-				slog.Warn("find: series rest", "tmdbId", tmdbID, "season", req.Season, "episode", req.Episode, "err", err)
-			}
+		reqs = append(reqs, s.Requests(tmdbID, quality)...)
+	}
+	for i, req := range reqs {
+		if err := h.runs.pace(ctx); err != nil {
+			slog.Warn("find: series rest: the run was cut", "tmdbId", tmdbID, "left", len(reqs)-i, "err", err)
+			return
+		}
+		_, err := h.acquireAs(ctx, u, mine, req)
+		switch {
+		case err == nil:
+		case errors.Is(err, acquire.ErrSourcesFailed):
+			slog.Warn("find: series rest: the sources do not answer, the run ends", "tmdbId", tmdbID, "season", req.Season, "episode", req.Episode, "left", len(reqs)-i-1, "err", err)
+			return
+		default:
+			slog.Warn("find: series rest", "tmdbId", tmdbID, "season", req.Season, "episode", req.Episode, "err", err)
 		}
 	}
 }

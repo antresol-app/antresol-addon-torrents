@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
+	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -37,17 +38,23 @@ type restSim struct {
 	// and fails with stateErr
 	stateGate chan struct{}
 	stateErr  error
+	// failAll: every Acquire fails with it
+	failAll error
+	// pause: Deps.RestPause (newRestSim: none)
+	pause time.Duration
 	// seen
 	asked    int
 	reqs     []acquire.AcquireRequest
 	ctxErrs  []error
 	deadline []bool
+	reusing  []bool
+	times    []time.Time
 	covered  map[[2]int]bool // [season, episode]; episode 0: the season
 	startOne sync.Once
 }
 
 func newRestSim() *restSim {
-	return &restSim{fakeAcq: &fakeAcq{}, started: make(chan struct{}), covered: map[[2]int]bool{}}
+	return &restSim{fakeAcq: &fakeAcq{}, started: make(chan struct{}), covered: map[[2]int]bool{}, pause: -1}
 }
 
 func (s *restSim) Acquire(ctx context.Context, req acquire.AcquireRequest) (acquire.AcquireResult, error) {
@@ -61,6 +68,11 @@ func (s *restSim) Acquire(ctx context.Context, req acquire.AcquireRequest) (acqu
 	s.ctxErrs = append(s.ctxErrs, ctx.Err())
 	_, d := ctx.Deadline()
 	s.deadline = append(s.deadline, d)
+	s.reusing = append(s.reusing, indexer.Reusing(ctx))
+	s.times = append(s.times, time.Now())
+	if s.failAll != nil {
+		return acquire.AcquireResult{}, s.failAll
+	}
 	if req.Season == s.failSeason {
 		return acquire.AcquireResult{}, errors.New("no release")
 	}
@@ -115,7 +127,7 @@ func (s *restSim) state(ctx context.Context, tmdbID int) (acquire.SeriesRest, er
 
 func (s *restSim) api() http.Handler {
 	mux := http.NewServeMux()
-	Register(mux, Deps{Acquire: s, SeriesRest: s.state,
+	Register(mux, Deps{Acquire: s, SeriesRest: s.state, RestPause: s.pause,
 		Languages: func(_ context.Context, id int64) []string { return []string{"ru", "en"} }})
 	return mux
 }
@@ -156,7 +168,7 @@ func TestSeriesRestQueue_QueuesTheRest(t *testing.T) {
 	sim := newRestSim()
 	api := sim.api()
 	w := postRest(api, adultU, `{"seasons":"all","quality":"720p"}`)
-	want := `{"queued":` + firstQueued + `,"skipped":` + firstSkip + `,"inFlight":[]}`
+	want := `{"queued":` + firstQueued + `,"skipped":` + firstSkip + `,"inFlight":[],"later":0}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -190,7 +202,7 @@ func TestSeriesRestQueue_AllOrChosenSeasons(t *testing.T) {
 	sim := newRestSim()
 	api := sim.api()
 	w := postRest(api, adultU, `{"seasons":[3,2,2,4,9],"quality":"1080p"}`)
-	want := `{"queued":[{"season":2},{"season":3,"episodes":[2,3,4]}],"skipped":[{"season":4,"reason":"have"},{"season":9,"reason":"unknown"}],"inFlight":[]}`
+	want := `{"queued":[{"season":2},{"season":3,"episodes":[2,3,4]}],"skipped":[{"season":4,"reason":"have"},{"season":9,"reason":"unknown"}],"inFlight":[],"later":0}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -260,7 +272,7 @@ func TestSeriesRestQueue_SecondPostQueuesNothing(t *testing.T) {
 	await(t, "the end of the run", func() bool { return restIdle(api) })
 	w := postRest(api, adultU, `{"seasons":"all","quality":"1080p"}`)
 	want := `{"queued":[],"skipped":[{"season":1,"reason":"downloading"},{"season":2,"reason":"downloading"},` +
-		`{"season":3,"reason":"downloading"},{"season":4,"reason":"have"}],"inFlight":[]}`
+		`{"season":3,"reason":"downloading"},{"season":4,"reason":"have"}],"inFlight":[],"later":0}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -280,7 +292,7 @@ func TestSeriesRestQueue_DuringARunQueuesNothing(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	<-sim.started // the first search is on its way
-	inflight := `{"queued":[],"skipped":[],"inFlight":` + firstQueued + `}`
+	inflight := `{"queued":[],"skipped":[],"inFlight":` + firstQueued + `,"later":0}`
 	for _, body := range []string{`{"seasons":"all","quality":"1080p"}`, `{"seasons":[2],"quality":"2160p"}`, `{"seasons":[1,3]}`} {
 		if w := postRest(api, adminU, body); w.Code != 200 || strings.TrimSpace(w.Body.String()) != inflight {
 			t.Fatalf("%s: %d %s\nwant %s", body, w.Code, w.Body, inflight)
@@ -322,8 +334,8 @@ func TestSeriesRestQueue_QuickClicks(t *testing.T) {
 	time.Sleep(40 * time.Millisecond) // the others are waiting for the first's plan
 	close(sim.stateGate)
 	wg.Wait()
-	first := `200 {"queued":` + firstQueued + `,"skipped":` + firstSkip + `,"inFlight":[]}`
-	inflight := `200 {"queued":[],"skipped":[],"inFlight":` + firstQueued + `}`
+	first := `200 {"queued":` + firstQueued + `,"skipped":` + firstSkip + `,"inFlight":[],"later":0}`
+	inflight := `200 {"queued":[],"skipped":[],"inFlight":` + firstQueued + `,"later":0}`
 	var firsts, others int
 	for _, a := range answers {
 		switch a {
@@ -372,7 +384,7 @@ func TestSeriesRestQueue_FailureDoesNotStopTheRun(t *testing.T) {
 	sim.failSeason = 0
 	sim.mu.Unlock()
 	w := postRest(api, adultU, `{"seasons":"all","quality":"1080p"}`)
-	want := `{"queued":[{"season":2}],"skipped":[{"season":1,"reason":"downloading"},{"season":3,"reason":"downloading"},{"season":4,"reason":"have"}],"inFlight":[]}`
+	want := `{"queued":[{"season":2}],"skipped":[{"season":1,"reason":"downloading"},{"season":3,"reason":"downloading"},{"season":4,"reason":"have"}],"inFlight":[],"later":0}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -461,4 +473,98 @@ func TestSeriesRestQueue_NotServedWithoutSource(t *testing.T) {
 	if w := do(mux, "POST", "/api/series/42/rest", adultU, `{"seasons":"all"}`); w.Code != 404 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+}
+
+// The run is paced: no two acquisitions start closer than the pause (every
+// one asks a tracker for its release), also across titles, and the pause
+// is 2 s unless set.
+func TestSeriesRestQueue_RunIsPaced(t *testing.T) {
+	if got := (Deps{}).restGap(); got != 2*time.Second {
+		t.Fatalf("default pause %v", got)
+	}
+	if got := (Deps{RestPause: 5 * time.Second}).restGap(); got != 5*time.Second {
+		t.Fatalf("set pause %v", got)
+	}
+	if got := (Deps{RestPause: -1}).restGap(); got != 0 {
+		t.Fatalf("no pause %v", got)
+	}
+	const gap = 60 * time.Millisecond
+	sim := newRestSim()
+	sim.pause = gap
+	api := sim.api()
+	postRest(api, adultU, `{"seasons":"all","quality":"1080p"}`)
+	do(api, "POST", "/api/series/43/rest", adultU, `{"seasons":[2]}`)
+	await(t, "the runs", func() bool { return len(sim.acquired()) == 9 })
+	sim.mu.Lock()
+	defer sim.mu.Unlock()
+	times := append([]time.Time(nil), sim.times...)
+	sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
+	// (measured where the fake is called: the work before it jitters by a
+	// fraction of a millisecond; without a pause the starts are ~0 apart)
+	for i := 1; i < len(times); i++ {
+		if d := times[i].Sub(times[i-1]); d < gap*3/4 {
+			t.Errorf("acquisition %d started %v after the one before, less than the pause %v", i, d, gap)
+		}
+	}
+}
+
+// The searches of a run reuse what the trackers said of a season (the
+// episodes of a season differ in nothing the trackers are asked).
+func TestSeriesRestQueue_RunReusesTheSeasonsSearch(t *testing.T) {
+	sim := newRestSim()
+	postRest(sim.api(), adultU, `{"seasons":"all","quality":"1080p"}`)
+	await(t, "the run", func() bool { return len(sim.acquired()) == 8 })
+	sim.mu.Lock()
+	defer sim.mu.Unlock()
+	for i, r := range sim.reusing {
+		if !r {
+			t.Errorf("request %d (S%dE%d) does not reuse the season's search", i, sim.reqs[i].Season, sim.reqs[i].Episode)
+		}
+	}
+}
+
+// A run is bounded: what is over the limit is not queued, said in "later"
+// (the next POST, once the run is over, takes it; the state tells what is
+// left).
+func TestSeriesRestQueue_RunIsBounded(t *testing.T) {
+	old := restMaxRequests
+	restMaxRequests = 5
+	t.Cleanup(func() { restMaxRequests = old })
+	sim := newRestSim()
+	api := sim.api()
+	w := postRest(api, adultU, `{"seasons":"all","quality":"1080p"}`)
+	want := `{"queued":[{"season":1,"episodes":[7,8,9,10]},{"season":2}],"skipped":` + firstSkip + `,"inFlight":[],"later":3}`
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
+	}
+	await(t, "the run", func() bool { return len(sim.acquired()) == 5 })
+	await(t, "the end of the run", func() bool { return restIdle(api) })
+	if n := len(sim.acquired()); n != 5 {
+		t.Fatalf("%d acquisitions", n)
+	}
+	// the rest comes with the next POST
+	w = postRest(api, adultU, `{"seasons":"all","quality":"1080p"}`)
+	if !strings.Contains(w.Body.String(), `"queued":[{"season":3,"episodes":[2,3,4]}]`) || !strings.Contains(w.Body.String(), `"later":0`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// The sources do not answer: the run stops there (every further search
+// would ask them again), and the next POST tries again.
+func TestSeriesRestQueue_RunStopsWhenTheSourcesAreDown(t *testing.T) {
+	sim := newRestSim()
+	sim.failAll = acquire.ErrSourcesFailed
+	api := sim.api()
+	postRest(api, adultU, `{"seasons":"all","quality":"1080p"}`)
+	await(t, "the end of the run", func() bool { return restIdle(api) })
+	if n := len(sim.acquired()); n != 1 {
+		t.Fatalf("%d acquisitions after the sources failed, want the one that found out", n)
+	}
+	sim.mu.Lock()
+	sim.failAll = nil
+	sim.mu.Unlock()
+	if w := postRest(api, adultU, `{"seasons":"all","quality":"1080p"}`); !strings.Contains(w.Body.String(), `"queued":[{"season":1,"episodes":[7,8,9,10]}`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	await(t, "the run", func() bool { return len(sim.acquired()) == 9 })
 }

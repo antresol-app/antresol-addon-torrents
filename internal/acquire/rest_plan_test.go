@@ -222,3 +222,37 @@ func TestRestStep_Requests(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A run is bounded: the plan is cut to the downloads a run makes, the rest
+// is counted for a later POST (a season is one download, an episode one).
+func TestRestPlan_Limit(t *testing.T) {
+	plan := RestPlan{
+		Queue:   []RestStep{{Season: 1, Episodes: []int{7, 8, 9, 10}}, {Season: 2}, {Season: 3, Episodes: []int{2, 3, 4}}},
+		Skipped: []RestSkip{{Season: 4, Reason: RestSkipHave}},
+	}
+	for _, c := range []struct {
+		n     int
+		queue string
+		later int
+	}{
+		{100, "[{1 [7 8 9 10]} {2 []} {3 [2 3 4]}]", 0},
+		{8, "[{1 [7 8 9 10]} {2 []} {3 [2 3 4]}]", 0},
+		{7, "[{1 [7 8 9 10]} {2 []} {3 [2 3]}]", 1},
+		{6, "[{1 [7 8 9 10]} {2 []} {3 [2]}]", 2},
+		{5, "[{1 [7 8 9 10]} {2 []}]", 3},
+		{3, "[{1 [7 8 9]}]", 5},
+		{0, "[]", 8},
+	} {
+		got, later := plan.Limit(c.n)
+		if fmt.Sprint(got.Queue) != c.queue || later != c.later || got.Queue == nil {
+			t.Errorf("Limit(%d): %v, %d later; want %s, %d", c.n, got.Queue, later, c.queue, c.later)
+		}
+		if !reflect.DeepEqual(got.Skipped, plan.Skipped) {
+			t.Errorf("Limit(%d) lost the skipped: %v", c.n, got.Skipped)
+		}
+	}
+	// the plan itself is not touched
+	if fmt.Sprint(plan.Queue) != "[{1 [7 8 9 10]} {2 []} {3 [2 3 4]}]" {
+		t.Fatalf("the plan was cut: %v", plan.Queue)
+	}
+}

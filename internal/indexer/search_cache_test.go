@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -143,5 +144,150 @@ func TestFailedAnswerIsNotReused(t *testing.T) {
 	}
 	if got := hits.Load() - base; got != 2 {
 		t.Fatalf("%d requests: the failure was kept", got)
+	}
+}
+
+// seasonTracker serves a show's packs of three seasons and the release of
+// the episode 7 of the first, whatever is asked (the query names the
+// season at most, never the episode), and counts the requests it gets.
+func seasonTracker(hits *atomic.Int32) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search" {
+			return
+		}
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(page(
+			row{title: "Дюна S01 1080p WEB-DL", hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", link: "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", size: "20 GB", seeders: 9},
+			row{title: "Дюна S01E07 1080p WEB-DL", hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", link: "magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", size: "2 GB", seeders: 9},
+			row{title: "Дюна S02 1080p WEB-DL", hash: "cccccccccccccccccccccccccccccccccccccccc", link: "magnet:?xt=urn:btih:cccccccccccccccccccccccccccccccccccccccc", size: "20 GB", seeders: 9},
+			row{title: "Дюна S03 1080p WEB-DL", hash: "dddddddddddddddddddddddddddddddddddddddd", link: "magnet:?xt=urn:btih:dddddddddddddddddddddddddddddddddddddddd", size: "20 GB", seeders: 9})))
+	})
+}
+
+// A run of a series' rest asks for each of its episodes in turn (a search
+// per episode), and the tracker is asked once per season: what it said of
+// a title and season is reused by the background searches that say so
+// (Reuse), though the episode differs, and each is still judged for its own
+// episode. A background search that does not say so asks the tracker.
+func TestReusedBackgroundSearchesAskTheTrackerOncePerSeason(t *testing.T) {
+	var hits atomic.Int32
+	e := newEnv(t)
+	e.def("fake", "Fake", seasonTracker(&hits))
+	e.add("fake")
+	run := Reuse(Background(context.Background()))
+	ask := func(ctx context.Context, season, episode int) SearchResponse {
+		t.Helper()
+		resp, err := e.m.Search(ctx, SearchRequest{Text: "Дюна", Kind: "series", Season: season, Episode: episode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	titles := func(rs []ScoredRelease) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.Title)
+		}
+		return out
+	}
+	// three seasons, some of their episodes
+	base := hits.Load()
+	for _, s := range []struct {
+		season   int
+		episodes []int
+	}{{1, []int{7, 8, 9, 10}}, {2, []int{2, 3}}, {3, []int{1, 2, 3, 4}}} {
+		for _, ep := range s.episodes {
+			resp := ask(run, s.season, ep)
+			if len(resp.Releases) == 0 {
+				t.Fatalf("S%dE%d: nothing found", s.season, ep)
+			}
+			// the season's pack, and the episode's own release when it has one
+			want := []string{fmt.Sprintf("Дюна S%02d 1080p WEB-DL", s.season)}
+			if s.season == 1 && ep == 7 {
+				want = append(want, "Дюна S01E07 1080p WEB-DL")
+			}
+			if got := titles(resp.Releases); !sameSet(got, want) {
+				t.Fatalf("S%dE%d: releases %v, want %v", s.season, ep, got, want)
+			}
+		}
+	}
+	if got := hits.Load() - base; got != 3 {
+		t.Fatalf("12 searches of 3 seasons made %d requests, want one per season", got)
+	}
+	// a background search of a person's start, or a plain background one, asks again
+	ask(Background(context.Background()), 1, 8)
+	ask(Background(context.Background()), 1, 9)
+	if got := hits.Load() - base; got != 5 {
+		t.Fatalf("background searches without Reuse made %d requests, want 5 in all", got)
+	}
+}
+
+func sameSet(a, b []string) bool {
+	m := map[string]int{}
+	for _, s := range a {
+		m[s]++
+	}
+	for _, s := range b {
+		m[s]--
+	}
+	for _, n := range m {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// What a reusing search keeps is for the run, not for good: after the longest
+// a run is trusted (reuseTTL) the tracker is asked again, and a failed answer
+// is never kept.
+func TestReusedSearchAnswersExpireAndFailuresAreNotKept(t *testing.T) {
+	var hits atomic.Int32
+	var broken atomic.Bool
+	ok := seasonTracker(&hits)
+	e := newEnv(t)
+	e.def("fake", "Fake", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken.Load() && r.URL.Path == "/search" {
+			hits.Add(1)
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		ok.ServeHTTP(w, r)
+	}))
+	e.add("fake")
+	now := time.Now()
+	e.m.now = func() time.Time { return now }
+	run := Reuse(Background(context.Background()))
+	ask := func(ep int) SearchResponse {
+		t.Helper()
+		resp, err := e.m.Search(run, SearchRequest{Text: "Дюна", Kind: "series", Season: 1, Episode: ep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	broken.Store(true)
+	if resp := ask(7); len(resp.Failed) == 0 {
+		t.Fatalf("a broken tracker: %+v", resp.Failed)
+	}
+	failed := hits.Load()
+	broken.Store(false)
+	if resp := ask(8); len(resp.Releases) == 0 {
+		t.Fatal("the recovered tracker found nothing")
+	}
+	if got := hits.Load() - failed; got != 1 {
+		t.Fatalf("%d requests after the failure: it was kept", got)
+	}
+	ask(9)
+	now = now.Add(reuseTTL - time.Second)
+	ask(10)
+	if got := hits.Load() - failed; got != 1 {
+		t.Fatalf("%d requests after the failure: the answer was not reused inside the run's time", got)
+	}
+	now = now.Add(2 * time.Second)
+	ask(10)
+	if got := hits.Load() - failed; got != 2 {
+		t.Fatalf("%d requests after the failure: an answer older than reuseTTL was reused", got)
 	}
 }

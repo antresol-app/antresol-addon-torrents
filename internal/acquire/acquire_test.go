@@ -362,6 +362,7 @@ type fakeIndexer struct {
 	byLink    map[string]cardigann.DownloadResult // what Download returns for a link (before dl)
 	err       error                               // what Search fails with
 	bg        []bool                              // each search's ctx was a background one (indexer.Background)
+	reuse     []bool                              // each search's ctx was a reusing one (indexer.Reuse)
 }
 
 func (f *fakeIndexer) Search(ctx context.Context, q indexer.SearchRequest) (indexer.SearchResponse, error) {
@@ -369,6 +370,7 @@ func (f *fakeIndexer) Search(ctx context.Context, q indexer.SearchRequest) (inde
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, q)
 	f.bg = append(f.bg, indexer.IsBackground(ctx))
+	f.reuse = append(f.reuse, indexer.Reusing(ctx))
 	return f.resp, f.err
 }
 func (f *fakeIndexer) CheckReleaseLink(context.Context, int64, string) error { return nil }

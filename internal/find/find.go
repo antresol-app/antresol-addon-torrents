@@ -8,6 +8,7 @@ package find
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
@@ -56,6 +57,10 @@ type Deps struct {
 	// SeriesRest with the pins' and follows' extras); without it the route
 	// is not served.
 	SeriesRest func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error)
+	// RestPause (optional) is the least time between the starts of two
+	// acquisitions of the series' rest (each asks a tracker for its release),
+	// across titles: 0 = 2 s, negative = none (tests).
+	RestPause time.Duration
 }
 
 // Register adds the adults' routes to mux (the /api/ routes served once
@@ -71,7 +76,7 @@ func Register(mux *http.ServeMux, d Deps) {
 	mux.Handle("POST /api/torrents/{ih}/promote", httpx.Adults(http.HandlerFunc(h.promote)))
 	if d.SeriesRest != nil {
 		mux.Handle("GET /api/series/{tmdbId}/rest", httpx.Adults(http.HandlerFunc(h.seriesRest)))
-		rest := &restHandlers{handlers: h, runs: newRestRuns()}
+		rest := &restHandlers{handlers: h, runs: newRestRuns(d.restGap())}
 		mux.Handle("POST /api/series/{tmdbId}/rest", httpx.Adults(http.HandlerFunc(rest.queue)))
 	}
 }

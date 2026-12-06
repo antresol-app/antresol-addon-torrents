@@ -153,6 +153,31 @@ func PlanRest(st SeriesRest, all bool, seasons []int) RestPlan {
 	return p
 }
 
+// Limit cuts the plan to n downloads (a season is one, an episode is one),
+// in order, and says how many it left for a later POST (a run searches
+// release after release, follow's check starts at most maxPerCheck: the
+// rest comes on the next). The season a cut falls in keeps its first
+// episodes. p itself is not changed.
+func (p RestPlan) Limit(n int) (RestPlan, int) {
+	out := RestPlan{Queue: []RestStep{}, Skipped: p.Skipped}
+	left, later := max(n, 0), 0
+	for _, s := range p.Queue {
+		need := max(len(s.Episodes), 1)
+		switch {
+		case left >= need:
+			out.Queue = append(out.Queue, s)
+			left -= need
+		case len(s.Episodes) > 0 && left > 0:
+			out.Queue = append(out.Queue, RestStep{Season: s.Season, Episodes: slices.Clone(s.Episodes[:left])})
+			later += need - left
+			left = 0
+		default:
+			later += need
+		}
+	}
+	return out, later
+}
+
 // Requests are the acquisitions of the step for the series tmdbID: the
 // ordinary download of a season, or of an episode, in the quality asked (as
 // the quality and as the resolution the pick ranks by), searched in the
