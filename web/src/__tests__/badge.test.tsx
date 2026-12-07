@@ -34,4 +34,15 @@ describe('useActiveDownloads', () => {
     act(() => emit!({ type: 'addon.torrents.progress', data: [] }))
     expect(result.current).toBe(3)
   })
+
+  it('does not count a film that is only watched online', async () => {
+    const w = (status: string) => ({ infoHash: `w-${status}`, status, mode: 'stream' })
+    vi.stubGlobal('fetch', vi.fn(async () => json([t('downloading'), w('downloading'), w('queued')])))
+    const { result } = renderHook(() => useActiveDownloads())
+    await waitFor(() => expect(result.current).toBe(1))
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [w('downloading'), w('waiting_space'), w('queued')] }))
+    expect(result.current).toBe(0)
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [w('downloading'), t('downloading'), { ...t('queued'), mode: 'download' }] }))
+    expect(result.current).toBe(2)
+  })
 })

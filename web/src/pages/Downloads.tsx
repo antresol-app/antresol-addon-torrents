@@ -1,6 +1,7 @@
 // «Загрузки»: every torrent as a row of a list (DownloadRow) — poster,
 // name, status, progress, the row's action and its «⋯» menu. Live through
-// torrent.progress. Downloads first, then the seeding ones. A segmented
+// torrent.progress. Downloads first, then the films only watched online
+// (watching.ts), then the seeding ones. A segmented
 // switcher picks the section (films, series, music, books) and a menu sorts
 // and filters; both live in the URL (?kind, ?sort, ?watch, ?status).
 import { ApiError, useEvents, Icon, MEDIA_SEGMENTS, mediaSegmentIcon, mediaSegmentOf, useMediaSegments, useUrlView, ViewMenu, ViewToolbar, type MediaSegment, type ViewSpec, locale, ui, core } from '@antresol/addon-sdk'
@@ -8,6 +9,7 @@ import { getTorrents } from '../api'
 import { type Torrent } from '../types'
 import { useT, type Key } from '../i18n'
 import { setTitle } from '../title'
+import { isWatching } from '../watching'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DownloadRow } from './DownloadRow'
 import m from './Manage.module.css'
@@ -181,10 +183,13 @@ export function Downloads() {
   )
 
   const all = state.status === 'ready' ? state.list : []
-  // the summary counts every download, whatever the section
-  const loading = all.filter((t) => t.status === 'downloading' || t.status === 'queued')
-  const directDone = all.filter((t) => t.direct && t.status === 'done')
-  const waiting = all.filter((t) => t.status === 'paused' || t.status === 'waiting_space')
+  // the summary counts every download, whatever the section; a film only
+  // watched online is not one (it has its own count and its own section)
+  const watchingAll = all.filter(isWatching)
+  const kept = all.filter((t) => !isWatching(t))
+  const loading = kept.filter((t) => t.status === 'downloading' || t.status === 'queued')
+  const directDone = kept.filter((t) => t.direct && t.status === 'done')
+  const waiting = kept.filter((t) => t.status === 'paused' || t.status === 'waiting_space')
   const seedingAll = all.filter((t) => t.status === 'seeding' && !t.parked)
   const parkedAll = all.filter((t) => t.status === 'seeding' && t.parked)
 
@@ -195,7 +200,8 @@ export function Downloads() {
   const inSegment = filterTorrents(all, { segment: view.segment, watch: 'all', status: 'all' })
   const watchable = inSegment.some((x) => x.watched !== undefined)
   const list = sortTorrents(filterTorrents(all, view), view.sort, locale())
-  const active = list.filter((t) => t.status !== 'seeding')
+  const active = list.filter((t) => t.status !== 'seeding' && !isWatching(t))
+  const watching = list.filter(isWatching)
   const seeding = list.filter((t) => t.status === 'seeding' && !t.parked)
   const parked = list.filter((t) => t.status === 'seeding' && t.parked)
   const filtered = view.watch !== 'all' || view.status !== 'all'
@@ -212,6 +218,7 @@ export function Downloads() {
               {[
                 loading.length > 0 ? t('downloads.sum.loading', { n: loading.length }) : '',
                 waiting.length > 0 ? t('downloads.sum.waiting', { n: waiting.length }) : '',
+                watchingAll.length > 0 ? t('downloads.sum.watching', { n: watchingAll.length }) : '',
                 directDone.length > 0 ? t('downloads.sum.done', { n: directDone.length }) : '',
                 seedingAll.length > 0 || parkedAll.length === 0 ? t('downloads.sum.seeding', { n: seedingAll.length }) : '',
                 parkedAll.length > 0 ? t('downloads.sum.done', { n: parkedAll.length }) : '',
@@ -270,6 +277,13 @@ export function Downloads() {
       {active.length > 0 && (
         <GroupedSection title={t('common.downloads')}>
           {active.map((t) => (
+            <DownloadRow key={t.infoHash} t={t} onChanged={reload} />
+          ))}
+        </GroupedSection>
+      )}
+      {watching.length > 0 && (
+        <GroupedSection title={t('downloads.watchingTitle')}>
+          {watching.map((t) => (
             <DownloadRow key={t.infoHash} t={t} onChanged={reload} />
           ))}
         </GroupedSection>

@@ -1,5 +1,6 @@
 // The admins' count beside the navigation (navBadges): downloads in
-// progress. The list comes once from x/admin/torrents, then from every
+// progress (not the films only watched online, see watching.ts). The list
+// comes once from x/admin/torrents, then from every
 // addon.torrents.admin.progress (the whole download list, every 2 s while
 // anyone listens); the adults' addon.torrents.progress is another list and
 // is not counted here. Quietly 0 on any error. The core renders the badge
@@ -8,12 +9,13 @@ import { useEvents } from '@antresol/addon-sdk'
 import { useEffect, useRef, useState } from 'react'
 import { getTorrents } from '../api'
 import type { Torrent } from '../types'
+import { isWatching } from '../watching'
 
 export const ADMIN_PROGRESS = 'addon.torrents.admin.progress'
 const EVENTS = [ADMIN_PROGRESS]
 const ACTIVE = new Set(['queued', 'downloading', 'waiting_space'])
 
-const countOf = (list: unknown) => (Array.isArray(list) ? (list as Torrent[]).filter((t) => ACTIVE.has(t.status)).length : 0)
+const countOf = (list: unknown) => (Array.isArray(list) ? (list as Torrent[]).filter((t) => ACTIVE.has(t.status) && !isWatching(t)).length : 0)
 
 export function useActiveDownloads(): number {
   const [count, setCount] = useState(0)
