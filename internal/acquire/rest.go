@@ -20,9 +20,11 @@ import (
 // series' download sheet. SeriesRest says, for each season that has aired,
 // what the library has, what already downloads and what is left, and the
 // quality the rest is downloaded in (the quality of what the library
-// has). The gaps are follow's (SeasonGaps), the downloads are what
+// has). The gaps are follow's (SeasonGaps) and the downloads are what
 // follow counts as had (CoverOf over Pending), so a queue started from
-// here and a follow never queue the same episode twice.
+// here does not queue what a follow's download holds, nor the reverse. A
+// follow imported from another service may count more as had
+// (follow.importedHave): what it leaves out, this may still queue.
 
 // A season's status.
 const (
