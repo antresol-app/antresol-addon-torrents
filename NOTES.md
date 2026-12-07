@@ -1,3 +1,10 @@
+## Download the rest of a series
+
+- The download sheet of a series now shows each season's state (downloaded, «6 of 10 episodes», none, downloading) and offers «Everything missing» or «Pick seasons». The button says exactly what will be queued («Download: 4 episodes + 1 season»).
+- The rest is fetched with the quality of what the library already has. A fully aired season with more than half missing is fetched as one season pack; otherwise episode by episode. Held episodes are never downloaded again: when an episode lands in a season pack, only the missing episodes' files are selected in it, and a pack that covers several seasons records each one, so every season is placed and can be cancelled on its own.
+- Trackers are spared: one search per season, at least two seconds between downloads, at most 40 per press (the sheet says when the rest needs another press). A second press while a run is going queues nothing.
+- The sheet asks the server only when it opens; season data from the movie database is kept for ten minutes. If that database is unavailable, the old season picker is shown.
+
 ## Leftover copies of torrents that are gone
 
 - With «Release torrents after download» on, the sweep also removes the leftovers of torrents that are no longer in the list: a file in the torrents folder that is a second name (a hard link) of a library file used to stop the core's media optimizer («File has hard links») for ever. Only the torrents folder's name goes; the library's file and its data stay.
