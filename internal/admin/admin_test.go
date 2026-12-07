@@ -901,6 +901,10 @@ func TestHistory_Routes(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list) != 1 || list[0].Title != "Миллиарды" || list[0].Reason != "released" {
 		t.Fatalf("history: %d %s", w.Code, w.Body)
 	}
+	// the library paths stay on the server: the list shows the count
+	if strings.Contains(w.Body.String(), "paths") || strings.Contains(w.Body.String(), "/media/") {
+		t.Fatalf("paths in the list: %s", w.Body)
+	}
 	if w := e.do("DELETE", "/api/admin/history/dd", "", &admin); w.Code != http.StatusNoContent {
 		t.Fatalf("forget: %d %s", w.Code, w.Body)
 	}

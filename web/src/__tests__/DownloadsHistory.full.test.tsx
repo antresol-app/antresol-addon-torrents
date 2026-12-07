@@ -29,14 +29,14 @@ const tor = (o: Partial<Torrent>): Torrent => ({
 
 const past = (o: Partial<HistoryEntry> = {}): HistoryEntry => ({
   infoHash: '0cde8e877592568f70a1133bd3f2714ca514f4c4', kind: 'series', title: 'Миллиарды', tmdbId: 62852, season: 1, name: 'Billions.S01.1080p',
-  size: 34 * 2 ** 30, files: 12, paths: ['/media/series/Миллиарды/Season 01/e01.mkv'], addedByName: 'Мама',
+  size: 34 * 2 ** 30, files: 12, addedByName: 'Мама',
   endedAt: '2026-11-20T16:35:25Z', reason: 'released', ...o,
 })
 
 type Call = { method: string; path: string }
 let calls: Call[] = []
 
-function show(list: Torrent[], history: HistoryEntry[] | 'fail', at = '/downloads') {
+function show(list: Torrent[], history: HistoryEntry[] | 'fail', at = '/downloads', clearFails = false) {
   calls = []
   let rows = history === 'fail' ? [] : [...history]
   vi.stubGlobal(
@@ -47,7 +47,7 @@ function show(list: Torrent[], history: HistoryEntry[] | 'fail', at = '/download
       calls.push({ method, path })
       if (path === 'admin/torrents') return json(list)
       if (path === 'admin/history' && method === 'GET') return history === 'fail' ? json({ error: 'нет' }, 500) : json(rows)
-      if (path === 'admin/history' && method === 'DELETE') return (rows = [], new Response(null, { status: 204 }))
+      if (path === 'admin/history' && method === 'DELETE') return clearFails ? json({ error: 'Диск недоступен' }, 500) : (rows = [], new Response(null, { status: 204 }))
       if (path.startsWith('admin/history/') && method === 'DELETE') {
         const ih = decodeURIComponent(path.slice('admin/history/'.length))
         rows = rows.filter((r) => r.infoHash !== ih)
@@ -175,5 +175,32 @@ describe('Downloads: «История»', () => {
     expect(calls.filter((c) => c.path === 'admin/history').length).toBe(before)
     act(() => emit!({ type: 'addon.torrents.admin.progress', data: [] }))
     expect(calls.filter((c) => c.path === 'admin/history').length).toBe(before + 1)
+  })
+
+  it('a download listed again is shown once, in the list, not in history', async () => {
+    show([tor({ infoHash: past().infoHash, title: 'Миллиарды' })], [past(), past({ infoHash: 'r'.repeat(40), title: 'Дюна' })])
+    await screen.findAllByTestId('history-card')
+    expect(screen.getAllByTestId('history-card')).toHaveLength(1)
+    expect(within(sectionOf('История')).queryByText('Миллиарды')).toBeNull()
+    expect(screen.getAllByText('Миллиарды')).toHaveLength(1)
+  })
+
+  it('a failed «Очистить историю» says so, as the page says its other failures, and keeps the rows', async () => {
+    show([], [past()], '/downloads', true)
+    await screen.findAllByTestId('history-card')
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить историю…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Очистить' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Диск недоступен')
+    expect(screen.getAllByTestId('history-card')).toHaveLength(1)
+  })
+
+  it('after a download leaves the list, history is asked once more a little later', async () => {
+    const seeding = tor({ infoHash: 'b'.repeat(40), title: 'Матрица', status: 'seeding', done: 100 })
+    show([seeding], [])
+    await screen.findAllByTestId('torrent-card')
+    const before = calls.filter((c) => c.path === 'admin/history').length
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [] }))
+    expect(calls.filter((c) => c.path === 'admin/history').length).toBe(before + 1)
+    await waitFor(() => expect(calls.filter((c) => c.path === 'admin/history').length).toBe(before + 2), { timeout: 3000 })
   })
 })

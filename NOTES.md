@@ -3,6 +3,12 @@
 - A film that is only watched online is no longer listed as a download: the downloads page shows it under «Watching now», and it is left out of «Downloading: N» and the header count.
 - On a core that draws progress (0.8.47 and later) the header download badge shows the downloads' overall progress as a ring around its arrow.
 
+## Download history
+
+- The downloads page has a new last section, «History»: the downloads that left the list with their files in the library — released after download, removed from the list (with the torrent's own files or without), or a direct download no longer listed. Each row shows the title, why and when it left, the season, the size, how many files and who added it (a phone keeps it to one line).
+- «Open in Library» opens the title; «Remove from History» forgets one row and «Clear History…» every row. The library's files are never touched.
+- Only downloads that were put into the library are kept, at most the newest 1000. A download added again shows in the list, not in history. Downloads that left before this version are not in it.
+
 ## Download the rest of a series
 
 - The download sheet of a series now shows each season's state (downloaded, «6 of 10 episodes», none, downloading) and offers «Everything missing» or «Pick seasons». The button says exactly what will be queued («Download: 4 episodes + 1 season»).

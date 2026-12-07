@@ -2191,10 +2191,20 @@ func (s *Service) Remove(ctx context.Context, ih string, deleteData bool) error 
 // reason).
 func (s *Service) removeAs(ctx context.Context, ih string, deleteData bool, reason string) error {
 	err := s.remove(ctx, ih, deleteData, reason)
-	if err == nil {
+	if err == nil || s.leftList(ih) {
 		s.removed(ih)
 	}
 	return err
+}
+
+// leftList: torrent ih is no longer in the engine's list (a removal that
+// failed after the engine let it go: deleting its files).
+func (s *Service) leftList(ih string) bool {
+	if IsDirect(ih) {
+		return false
+	}
+	_, listed := s.o.Engine.Get(strings.ToLower(ih))
+	return !listed
 }
 
 func (s *Service) remove(ctx context.Context, ih string, deleteData bool, reason string) error {
@@ -2233,8 +2243,14 @@ func (s *Service) removeWith(ctx context.Context, ih, reason string, drop func()
 		s.mu.Unlock()
 	}()
 	// what history keeps of it, read before the engine forgets it
-	snap := s.historySnapshot(ctx, key)
+	snap := s.historySnapshot(context.WithoutCancel(ctx), key)
 	if err := drop(); err != nil {
+		// the engine may let the torrent go and then fail (deleting its
+		// files): it left the list all the same, and so does its
+		// acquisition, into history
+		if s.leftList(key) {
+			s.forgetAcquisition(ctx, key, snap, reason)
+		}
 		return notFound(err)
 	}
 	s.forgetAcquisition(ctx, key, snap, reason)

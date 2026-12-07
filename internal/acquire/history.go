@@ -48,9 +48,10 @@ type HistoryEntry struct {
 	Poster string `json:"poster,omitempty"`
 	// Size: the bytes downloaded (the selected files); Files and Paths:
 	// the library files it became.
-	Size  int64    `json:"size"`
-	Files int      `json:"files"`
-	Paths []string `json:"paths"`
+	Size  int64 `json:"size"`
+	Files int   `json:"files"`
+	// Paths stay on the server (the list shows Files).
+	Paths []string `json:"-"`
 	// ItemID: the library item to open when it is not a TMDB title (the
 	// album, the book); nil = by TmdbID, or none known.
 	ItemID *int64 `json:"itemId,omitempty"`
@@ -174,9 +175,13 @@ func (s *Service) historyItem(ctx context.Context, id int64) *int64 {
 }
 
 // forgetAcquisition drops the acquisition of ih, which has left the list,
-// and writes its history row (r, when not nil) in the same transaction.
-// A failure is logged: the start's reconcile drops the acquisition then.
+// and writes its history row (r, when not nil) in the same transaction —
+// not cancelled with the request: the torrent is gone whatever the client
+// does now. History never keeps the acquisition: when the row cannot be
+// written the acquisition is dropped alone, as before history; a failure
+// of that is logged, and the start's reconcile drops it then.
 func (s *Service) forgetAcquisition(ctx context.Context, ih string, r *historyRow, reason string) {
+	ctx = context.WithoutCancel(ctx)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if r != nil {
 			r.Reason, r.EndedAt = reason, time.Now().UTC().Format(historyTime)
@@ -187,7 +192,13 @@ func (s *Service) forgetAcquisition(ctx context.Context, ih string, r *historyRo
 		_, err := tx.ExecContext(ctx, `DELETE FROM acquisitions WHERE infohash=?`, ih)
 		return err
 	})
-	if err != nil {
+	if err == nil {
+		return
+	}
+	if r != nil {
+		s.log.Warn("history of a download", "infohash", ih, "err", err)
+	}
+	if _, err := s.o.DB.ExecContext(ctx, `DELETE FROM acquisitions WHERE infohash=?`, ih); err != nil {
 		s.log.Warn("delete acquisition", "infohash", ih, "err", err)
 	}
 }
@@ -231,6 +242,7 @@ func insertHistory(ctx context.Context, tx *sql.Tx, r *historyRow) error {
 // recordDirect writes the history row of a direct download put into the
 // library at placed; the list shows it instead while it is listed.
 func (s *Service) recordDirect(ctx context.Context, j *directJob, placed string) {
+	ctx = context.WithoutCancel(ctx)
 	v := j.snapshot()
 	r := &historyRow{HistoryEntry: HistoryEntry{
 		InfoHash: j.id, Kind: j.kind, Title: j.title, Name: v.Name, Size: v.Size, Files: 1, Paths: []string{placed},

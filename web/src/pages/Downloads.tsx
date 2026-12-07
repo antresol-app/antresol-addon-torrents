@@ -23,6 +23,8 @@ type State = { status: 'loading' } | { status: 'error'; message: string } | { st
 
 /** How often the «disk offline» banner is re-checked. */
 const DISK_CHECK_MS = 15_000
+/** After a download left the list, history is asked once more this much later. */
+const HISTORY_AGAIN_MS = 1_500
 
 // --- sections, sort and filters ---
 
@@ -166,6 +168,7 @@ export function Downloads() {
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const [clearFailed, setClearFailed] = useState('')
   const loadHistory = useCallback(() => {
     getHistory().then(
       (h) => setHistory(Array.isArray(h) ? h : []),
@@ -174,6 +177,9 @@ export function Downloads() {
   }, [])
   // the downloads of the last list: one that is gone from it may be in history now
   const listed = useRef<Set<string>>(new Set())
+  // a removal started elsewhere may commit its history row after the list's tick: asked once more a little later
+  const again = useRef(0)
+  useEffect(() => () => window.clearTimeout(again.current), [])
   const load = useCallback((quiet = false) => {
     if (!quiet) setState({ status: 'loading' })
     loadHistory()
@@ -198,7 +204,11 @@ export function Downloads() {
       const list = e.data as Torrent[]
       const now = new Set(list.map((x) => x.infoHash))
       // a download left the list (released, removed): history has it now
-      if ([...listed.current].some((ih) => !now.has(ih))) loadHistory()
+      if ([...listed.current].some((ih) => !now.has(ih))) {
+        loadHistory()
+        window.clearTimeout(again.current)
+        again.current = window.setTimeout(loadHistory, HISTORY_AGAIN_MS)
+      }
       listed.current = now
       setState({ status: 'ready', list: withWatched(list) })
     },
@@ -229,13 +239,21 @@ export function Downloads() {
   const parked = list.filter((t) => t.status === 'seeding' && t.parked)
   const filtered = view.watch !== 'all' || view.status !== 'all'
   // history is what left the list: no status, no watched mark — the filters leave it out
-  const past = filtered ? [] : history.filter((h) => view.segment === 'all' || segmentOf(h.kind) === view.segment)
+  // a download listed again is the list's, never twice on the page
+  const listedNow = new Set(all.map((x) => x.infoHash))
+  const past = filtered ? [] : history.filter((h) => !listedNow.has(h.infoHash) && (view.segment === 'all' || segmentOf(h.kind) === view.segment))
   const any = all.length > 0 || history.length > 0
   const clearAll = () => {
     setClearing(true)
+    setClearFailed('')
     clearHistory().then(
       () => (setHistory([]), setConfirmClear(false), setClearing(false)),
-      () => (loadHistory(), setConfirmClear(false), setClearing(false)),
+      (e: unknown) => {
+        setClearFailed(e instanceof ApiError ? e.message : t('downloads.failedRetry'))
+        loadHistory()
+        setConfirmClear(false)
+        setClearing(false)
+      },
     )
   }
 
@@ -334,6 +352,11 @@ export function Downloads() {
             <DownloadRow key={t.infoHash} t={t} onChanged={reload} />
           ))}
         </GroupedSection>
+      )}
+      {clearFailed && (
+        <div className={m.problem} role="alert">
+          <Icon name="cloud" size={18} /> {clearFailed}
+        </div>
       )}
       {state.status === 'ready' && past.length > 0 && (
         <GroupedSection

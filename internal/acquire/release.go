@@ -257,24 +257,27 @@ func (s *Service) ReleaseNow(ctx context.Context, ih string) error {
 // unbinding does: a failed one is kept in the database for the next sweep.
 func (s *Service) releaseOne(ctx context.Context, ih string) error {
 	ih = strings.ToLower(ih)
+	var rmErr error
 	if s.dataInLibrary(ctx, ih) {
-		err := s.removeWith(ctx, ih, HistoryReleased, func() error { return s.o.Engine.Remove(ctx, ih, false) })
-		if err == nil {
+		rmErr = s.removeWith(ctx, ih, HistoryReleased, func() error { return s.o.Engine.Remove(ctx, ih, false) })
+		if rmErr == nil || s.leftList(ih) {
 			s.removed(ih)
 		}
-		if err != nil {
-			return err
-		}
-	} else if err := s.removeAs(ctx, ih, true, HistoryReleased); err != nil {
-		return err
+	} else {
+		rmErr = s.removeAs(ctx, ih, true, HistoryReleased)
 	}
+	if rmErr != nil && !s.leftList(ih) {
+		return rmErr
+	}
+	// gone from the list, even when deleting its own files failed
+	// afterwards (rmErr): its ref is unbound all the same
 	if err := s.o.Library.UnbindRef(ctx, ih); err != nil {
 		if _, derr := s.o.DB.ExecContext(ctx, `INSERT OR IGNORE INTO pending_unbinds (infohash) VALUES (?)`, ih); derr != nil {
 			s.log.Error("remember a pending unbind", "infohash", ih, "err", derr)
 		}
 		return wrapErr(ErrUnavailable, "Торрент убран из списка, но медиатека не ответила: файлы отвяжутся позже", err)
 	}
-	return nil
+	return rmErr
 }
 
 // libraryRoots are the folders the library lives in: every folder the core

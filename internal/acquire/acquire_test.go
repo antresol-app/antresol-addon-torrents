@@ -85,6 +85,8 @@ type fakeEngine struct {
 	held        []string                       // HoldForSpace calls
 	resumed     []string                       // Resume calls
 	beforeRm    func(e *fakeEngine, ih string) // runs inside RemoveIfMode before the check
+	rmErr       error                          // what Remove fails with after it let the torrent go (deleting its files)
+	rmKeep      bool                           // rmErr comes before Remove lets the torrent go
 	offline     string                         // Offline(): why the media disk is held
 	fetchInfo   func(ctx context.Context, magnet string) ([]byte, error)
 	fetches     int                             // FetchInfo calls
@@ -198,10 +200,13 @@ func (e *fakeEngine) Remove(_ context.Context, ih string, deleteData bool) error
 	if _, ok := e.st[ih]; !ok {
 		return torrent.ErrNotFound
 	}
+	if e.rmKeep && e.rmErr != nil {
+		return e.rmErr
+	}
 	delete(e.st, ih)
 	delete(e.handles, ih)
 	e.removed[ih], e.removedData[ih] = true, deleteData
-	return nil
+	return e.rmErr
 }
 func (e *fakeEngine) RemoveIfMode(ctx context.Context, ih, mode string, deleteData bool) error {
 	if e.beforeRm != nil {

@@ -264,3 +264,65 @@ func TestHistoryDirect(t *testing.T) {
 		t.Fatalf("history %+v", h)
 	}
 }
+
+// TestHistoryWhenFilesFailAfterTheList: the engine lets a torrent go and
+// then fails to delete its files: it left the list all the same — history
+// has it, its acquisition goes, the watch inputs are told, and a release
+// unbinds its ref; the error still reaches the caller.
+func TestHistoryWhenFilesFailAfterTheList(t *testing.T) {
+	ctx := context.Background()
+	t.Run("remove", func(t *testing.T) {
+		f := histFx(t)
+		var told []string
+		f.e.svc.SetOnRemoved(func(k string) { told = append(told, k) })
+		f.e.eng.rmErr = errBoom
+		if err := f.e.svc.Remove(ctx, f.ih, true); err == nil {
+			t.Fatal("the files' error is lost")
+		}
+		if h := history(t, f.e.svc); len(h) != 1 || h[0].Reason != HistoryRemoved || acqRows(t, f.e.svc, f.ih) != 0 {
+			t.Fatalf("history %+v, acquisition %d", h, acqRows(t, f.e.svc, f.ih))
+		}
+		if !slices.Equal(told, []string{f.ih}) {
+			t.Fatalf("told %v", told)
+		}
+	})
+	t.Run("release", func(t *testing.T) {
+		f := histFx(t)
+		f.e.eng.rmErr = errBoom
+		if n := f.e.svc.ReleaseSweep(ctx); n != 1 {
+			t.Fatalf("released %d", n)
+		}
+		if got := f.e.lib.Library.Unbound; !slices.Equal(got, []string{f.ih}) {
+			t.Fatalf("unbound %v", got)
+		}
+		if h := history(t, f.e.svc); len(h) != 1 || h[0].Reason != HistoryReleased || acqRows(t, f.e.svc, f.ih) != 0 {
+			t.Fatalf("history %+v", h)
+		}
+	})
+	t.Run("still listed", func(t *testing.T) {
+		// a refusal before the engine lets go: nothing left, nothing changes
+		f := histFx(t)
+		f.e.eng.rmErr, f.e.eng.rmKeep = errBoom, true
+		if err := f.e.svc.Remove(ctx, f.ih, true); err == nil {
+			t.Fatal("no error")
+		}
+		if h := history(t, f.e.svc); len(h) != 0 || acqRows(t, f.e.svc, f.ih) != 1 {
+			t.Fatalf("history %+v, acquisition %d", h, acqRows(t, f.e.svc, f.ih))
+		}
+	})
+}
+
+// TestHistoryNeverBlocksTheRemoval: when the history row cannot be
+// written the acquisition goes as it did before history.
+func TestHistoryNeverBlocksTheRemoval(t *testing.T) {
+	f := histFx(t)
+	if _, err := f.e.svc.o.DB.Exec(`DROP TABLE download_history`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.svc.Remove(context.Background(), f.ih, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := acqRows(t, f.e.svc, f.ih); n != 0 {
+		t.Fatalf("acquisition rows %d", n)
+	}
+}

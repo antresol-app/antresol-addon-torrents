@@ -118,10 +118,9 @@ export interface HistoryEntry {
   name?: string
   /** A file of the server's image cache; absent = none kept. */
   poster?: string
-  /** Bytes downloaded, and the library files it became. */
+  /** Bytes downloaded, and how many library files it became. */
   size: number
   files: number
-  paths: string[]
   /** The library item to open when it is not a TMDB title (the album, the book). */
   itemId?: number
   addedByName?: string
