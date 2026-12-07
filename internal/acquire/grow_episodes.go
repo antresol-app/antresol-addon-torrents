@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
-	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 )
 
@@ -131,13 +129,21 @@ func (s *Service) growFiles(ctx context.Context, a acquisition, all []torrent.Fi
 	}
 	meta := a.Meta
 	meta.SelRev++
+	episodeSeasons := meta.EpisodeSeasons
+	if len(meta.Seasons) == 0 && a.Season > 0 {
+		// episodes of another season of the pack: that season is one of
+		// the download's (EpisodeSeasons), for its progress and cancel and
+		// for a season joining it
+		for _, i := range add {
+			if n := fileSeason(all[i]); n > 0 && (n != a.Season || len(episodeSeasons) > 0) {
+				episodeSeasons = union(episodeSeasons, []int{a.Season, n})
+			}
+		}
+	}
 	if len(meta.Seasons) > 0 {
 		// a pack: the added files' seasons are asked for and placed again
 		for _, i := range add {
-			n := organize.FileSeason(all[i].Path)
-			if n <= 0 {
-				n = release.Parse(path.Base(all[i].Path)).Season
-			}
+			n := fileSeason(all[i])
 			if n <= 0 {
 				continue
 			}
@@ -160,6 +166,11 @@ func (s *Service) growFiles(ctx context.Context, a acquisition, all []torrent.Fi
 	if len(meta.Seasons) > 0 {
 		q += `, '$.seasons', json(?), '$.organized', json(?)`
 		args = append(args, string(seasons), string(organized))
+	}
+	if len(episodeSeasons) > 0 {
+		list, _ := json.Marshal(episodeSeasons)
+		q += `, '$.episodeSeasons', json(?)`
+		args = append(args, string(list))
 	}
 	q += `) WHERE infohash=?`
 	if _, err := s.o.DB.ExecContext(ctx, q, append(args, ih)...); err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	atorrent "github.com/anacrolix/torrent"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
@@ -334,7 +336,14 @@ func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, r
 	}
 	seasons := a.Meta.Seasons
 	if len(seasons) == 0 && a.Season > 0 {
-		seasons = []int{a.Season}
+		// the download's own season and those it grew by episodes of
+		// (EpisodeSeasons; a row older than it: the selected files tell)
+		seasons = union([]int{a.Season}, a.Meta.EpisodeSeasons)
+		for _, f := range files {
+			if n := fileSeason(f); f.Selected && n > 0 {
+				seasons = union(seasons, []int{n})
+			}
+		}
 	}
 	asked := slices.Contains(seasons, season)
 	if len(add) == 0 && asked {
@@ -360,9 +369,10 @@ func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, r
 		reset = `, organized_at=NULL, organize_error='', organize_attempts=0`
 	}
 	// only the fields growing changes: an organize finishing meanwhile
-	// records its placed seasons (meta organized) without being undone
+	// records its placed seasons (meta organized) without being undone;
+	// the seasons of episodes are in seasons now
 	list, _ := json.Marshal(seasons)
-	if _, err := s.o.DB.ExecContext(ctx, `UPDATE acquisitions SET meta_json=json_set(COALESCE(NULLIF(meta_json,''),'{}'), '$.seasons', json(?), '$.selRev', ?)`+reset+` WHERE infohash=?`,
+	if _, err := s.o.DB.ExecContext(ctx, `UPDATE acquisitions SET meta_json=json_remove(json_set(COALESCE(NULLIF(meta_json,''),'{}'), '$.seasons', json(?), '$.selRev', ?), '$.episodeSeasons')`+reset+` WHERE infohash=?`,
 		string(list), a.Meta.SelRev, ih); err != nil {
 		return AcquireResult{}, false, err
 	}
@@ -373,7 +383,32 @@ func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, r
 // coversSeason reports whether a was asked for season (its own, or one a
 // pack's selection grew by).
 func (a acquisition) coversSeason(season int) bool {
-	return a.Season == season || slices.Contains(a.Meta.Seasons, season)
+	return a.Season == season || slices.Contains(a.askedSeasons(), season)
+}
+
+// askedSeasons is the seasons a series download of several seasons was
+// asked for: a pack's (Seasons), or those whose episodes it downloads
+// (EpisodeSeasons, its own season among them); nil for a download of one
+// season, or of the whole series.
+func (a acquisition) askedSeasons() []int {
+	switch {
+	case a.Kind != KindSeries:
+		return nil
+	case len(a.Meta.Seasons) > 0:
+		return a.Meta.Seasons
+	case len(a.Meta.EpisodeSeasons) > 0 && a.Season > 0:
+		return union([]int{a.Season}, a.Meta.EpisodeSeasons)
+	}
+	return nil
+}
+
+// fileSeason is the season a file of a series torrent holds (its folder or
+// name), 0 when it tells none.
+func fileSeason(f torrent.FileInfo) int {
+	if n := organize.FileSeason(f.Path); n > 0 {
+		return n
+	}
+	return max(release.Parse(path.Base(f.Path)).Season, 0)
 }
 
 // isPack reports whether a is a series pack downloading the seasons asked
@@ -471,17 +506,27 @@ func (s *Service) cancelSeason(ctx context.Context, a acquisition, season int) (
 			return false, err
 		}
 	}
-	rest := slices.DeleteFunc(slices.Clone(a.Meta.Seasons), func(n int) bool { return n == season })
+	pack := a.isPack() // else episodes of several seasons (EpisodeSeasons)
+	rest := slices.DeleteFunc(slices.Clone(a.askedSeasons()), func(n int) bool { return n == season })
 	list, _ := json.Marshal(rest)
-	q := `UPDATE acquisitions SET meta_json=json_set(COALESCE(NULLIF(meta_json,''),'{}'), '$.seasons', json(?))`
+	field := "$.seasons"
+	if !pack {
+		field = "$.episodeSeasons"
+	}
+	q := `UPDATE acquisitions SET meta_json=json_set(COALESCE(NULLIF(meta_json,''),'{}'), '` + field + `', json(?))`
 	if len(rest) > 0 && a.Season == season {
 		q += `, season=` + strconv.Itoa(rest[0]) // the first season still asked for
+		if !pack {
+			q += `, episode=0` // its episode was the cancelled season's
+		}
 	}
 	if _, err := s.o.DB.ExecContext(ctx, q+` WHERE infohash=?`, string(list), a.InfoHash); err != nil {
 		return false, err
 	}
-	a.Meta.Seasons = rest
-	if !a.OrganizedAt.Valid {
+	if pack {
+		a.Meta.Seasons = rest
+	}
+	if pack && !a.OrganizedAt.Valid {
 		left := false
 		for _, n := range rest {
 			left = left || !slices.Contains(a.Meta.Organized, n)

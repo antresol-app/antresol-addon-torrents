@@ -1042,6 +1042,13 @@ type acquisitionMeta struct {
 	// pack by a season never takes one off: organized_at is cleared until
 	// every season asked for is placed, but these stay done.
 	Organized []int `json:"organized,omitempty"`
+	// EpisodeSeasons: a series download of episodes asked for one by one
+	// (no Seasons) that grew by episodes of other seasons of its pack
+	// (growFiles): those seasons and its own, sorted. Its progress and
+	// cancel go by season as a pack's do, and a season joining it starts
+	// its Seasons from them. Nil for every other download (a row older than
+	// this field: its season; a season joining reads the selected files).
+	EpisodeSeasons []int `json:"episodeSeasons,omitempty"`
 	// VoiceOver: a voice-over's audio files for a title of the library
 	// (KindVoiceOver).
 	VoiceOver *voiceOverMeta `json:"voiceOver,omitempty"`
@@ -1931,7 +1938,7 @@ func (s *Service) titleProgress(acqs map[string]acquisition, list []torrent.Stat
 		if season != 0 && !a.coversSeason(season) {
 			continue
 		}
-		if season != 0 && a.isPack() {
+		if season != 0 && len(a.askedSeasons()) > 0 {
 			st = s.seasonOf(st, a, season) // that season's files only
 		}
 		isDone := st.Status == torrent.StatusSeeding || a.OrganizedAt.Valid
@@ -1978,8 +1985,9 @@ func (s *Service) titleProgress(acqs map[string]acquisition, list []torrent.Stat
 // removes that season's torrents only: unlike TitleProgress, not a
 // whole-series pack (season 0), which another adult may have started for
 // every season; season 0 removes all of the title's. A pack downloading
-// several seasons asked for one by one (acquisitionMeta.Seasons) loses
-// only that season's files (cancelSeason; a placed season stays), and is
+// several seasons asked for one by one (acquisitionMeta.Seasons, or
+// EpisodeSeasons: episodes of several seasons) loses only that season's
+// files (cancelSeason; a placed season stays), and is
 // removed only with the last season asked for. A finished or organized
 // download stays. It returns how many it removed or shrank.
 func (s *Service) CancelTitle(ctx context.Context, kind string, tmdbID, season int, keep string) (int, error) {
@@ -2004,7 +2012,7 @@ func (s *Service) CancelTitle(ctx context.Context, kind string, tmdbID, season i
 		default:
 			continue
 		}
-		if season != 0 && a.isPack() && len(a.Meta.Seasons) > 1 && slices.Contains(a.Meta.Seasons, season) {
+		if asked := a.askedSeasons(); season != 0 && len(asked) > 1 && slices.Contains(asked, season) {
 			// a pack with other seasons asked for: only this one leaves it
 			done, err := s.cancelSeason(ctx, a, season)
 			if err != nil {

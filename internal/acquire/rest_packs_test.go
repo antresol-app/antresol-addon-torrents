@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer/cardigann"
+	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 )
 
 // A download of a series' rest asks for each missing episode of a season by
@@ -351,5 +353,149 @@ func TestEpisodeJoinsAPackDownloadingAWholeSeason(t *testing.T) {
 	a, err := e.svc.acquisition(ctx, ih)
 	if err != nil || fmt.Sprint(a.Meta.Seasons) != "[1 2]" || len(e.eng.added) != 1 {
 		t.Fatalf("acquisition %+v %v, torrents %d", a.Meta, err, len(e.eng.added))
+	}
+}
+
+// severalSeasonsPack is one pack of seasons 1-3 (10, 8 and 4 episodes) and
+// the library holding 1-6 of season 1 and 1-5 of season 2; it answers
+// every request. ih: its infohash; name: the torrent's.
+func severalSeasonsPack(t *testing.T) (e *env, ih string, name string) {
+	t.Helper()
+	e, _ = restEnv(t, merge(eps(1, rng(1, 6)...), eps(2, rng(1, 5)...)))
+	name = "Show S1-S3 1080p"
+	var rels []string
+	for _, c := range []struct{ season, n int }{{1, 10}, {2, 8}, {3, 4}} {
+		for i := 1; i <= c.n; i++ {
+			rels = append(rels, fmt.Sprintf("Season %d/Show.S%02dE%02d.mkv", c.season, c.season, i))
+		}
+	}
+	mf := planRelease(t, e, "https://t/pack", name, rels...)
+	ih = metafileIH(t, mf)
+	e.eng.nextIH = ih
+	e.eng.nextFiles = torrentFiles(t, filepath.Join(e.root, "torrents/series"), prefixed(name, rels)...)
+	e.idx.resp = indexer.SearchResponse{Releases: []indexer.ScoredRelease{relx(name, "https://t/pack", 1, 60)}}
+	return e, ih, name
+}
+
+// placeNames is the base names of the files organize would place of ih now.
+func placeNames(t *testing.T, e *env, ih string) (names []string, seasons []int) {
+	t.Helper()
+	a, err := e.svc.acquisition(context.Background(), ih)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := e.eng.Get(ih)
+	var sel []torrent.FileInfo
+	for _, f := range h.Files() {
+		if f.Selected {
+			sel = append(sel, f)
+		}
+	}
+	if len(a.Meta.Seasons) > 0 {
+		sel, seasons = packToPlace(sel, a.Meta)
+	}
+	for _, f := range sel {
+		names = append(names, path.Base(f.Path))
+	}
+	return names, seasons
+}
+
+// The rest of seasons 1 and 2 one episode at a time, then season 3 whole, all answered by one pack of seasons 1-3.
+// Season 2's episodes, joined before any season was recorded, are a season
+// of the pack all the same: organize places them, the state counts them
+// downloading, and season 1's cancel leaves seasons 2 and 3.
+func TestRestEpisodesOfTwoSeasonsThenASeasonOfOnePack(t *testing.T) {
+	ctx := context.Background()
+	e, ih, name := severalSeasonsPack(t)
+	plan := planOf(t, e, false, 1, 2)
+	if got, want := steps(plan), "[{1 [7 8 9 10]} {2 [6 7 8]}]"; got != want {
+		t.Fatalf("plan %s want %s", got, want)
+	}
+	// season 3 whole (a pack step, or a release picked for it)
+	plan.Queue = append(plan.Queue, RestStep{Season: 3})
+	for _, s := range plan.Queue {
+		for _, got := range acquireStep(t, e, s) {
+			if got != ih {
+				t.Fatalf("a request started another torrent: %s, want %s", got, ih)
+			}
+		}
+	}
+	a, err := e.svc.acquisition(ctx, ih)
+	if err != nil || fmt.Sprint(a.Meta.Seasons) != "[1 2 3]" {
+		t.Fatalf("acquisition %+v %v: want seasons [1 2 3]", a.Meta, err)
+	}
+	names, seasons := placeNames(t, e, ih)
+	if fmt.Sprint(seasons) != "[1 2 3]" || !slices.Contains(names, "Show.S02E06.mkv") || !slices.Contains(names, "Show.S02E08.mkv") || len(names) != 11 {
+		t.Fatalf("organize places seasons %v: %v", seasons, names)
+	}
+	stored(t, e, ih, name)
+	wantSeasons(t, e.rest(t, RestExtras{}), map[int]string{
+		1: "10/6/4 downloading []",
+		2: "8/5/3 downloading []",
+		3: "4/0/4 downloading []",
+	})
+	if n, err := e.svc.CancelTitle(ctx, KindSeries, 42, 1, ""); err != nil || n != 1 || e.eng.removed[ih] {
+		t.Fatalf("cancel of season 1: %d %v, removed %v", n, err, e.eng.removed)
+	}
+	if a, _ := e.svc.acquisition(ctx, ih); fmt.Sprint(a.Meta.Seasons) != "[2 3]" {
+		t.Fatalf("after season 1's cancel: %+v", a.Meta)
+	}
+	names, _ = placeNames(t, e, ih)
+	if len(names) != 7 || !slices.Contains(names, "Show.S02E06.mkv") || slices.Contains(names, "Show.S01E07.mkv") {
+		t.Fatalf("after season 1's cancel organize places %v", names)
+	}
+}
+
+// Before any season joins, a download of episodes of two seasons of one
+// pack covers both: each season's progress is its own files', and the
+// cancel of one season keeps the other's episodes.
+func TestEpisodesOfTwoSeasonsOfOnePackAreTwoSeasons(t *testing.T) {
+	ctx := context.Background()
+	e, ih, name := severalSeasonsPack(t)
+	plan := planOf(t, e, false, 1, 2)
+	for _, s := range plan.Queue {
+		acquireStep(t, e, s)
+	}
+	a, err := e.svc.acquisition(ctx, ih)
+	if err != nil || len(a.Meta.Seasons) != 0 || !a.coversSeason(1) || !a.coversSeason(2) || a.coversSeason(3) {
+		t.Fatalf("acquisition %+v %v: want episodes of seasons 1 and 2, no whole season", a.Meta, err)
+	}
+	stored(t, e, ih, name)
+	// each file is "data:Show S1-S3 1080p/Season N/Show.SxxEyy.mkv": 46 bytes
+	for season, files := range map[int]int64{1: 4, 2: 3} {
+		p, ok := e.svc.TitleProgress(ctx, KindSeries, 42, season)
+		if !ok || p.Size != files*46 {
+			t.Fatalf("season %d: progress %+v %v, want the size of its %d files", season, p, ok, files)
+		}
+	}
+	if n, err := e.svc.CancelTitle(ctx, KindSeries, 42, 1, ""); err != nil || n != 1 || e.eng.removed[ih] {
+		t.Fatalf("cancel of season 1: %d %v, removed %v", n, err, e.eng.removed)
+	}
+	names, _ := placeNames(t, e, ih)
+	if fmt.Sprint(names) != "[Show.S02E06.mkv Show.S02E07.mkv Show.S02E08.mkv]" {
+		t.Fatalf("after season 1's cancel the download holds %v", names)
+	}
+	if a, _ := e.svc.acquisition(ctx, ih); a.Season != 2 || a.Episode != 0 || a.coversSeason(1) {
+		t.Fatalf("after season 1's cancel: season %d %+v", a.Season, a.Meta)
+	}
+	wantSeasons(t, e.rest(t, RestExtras{}), map[int]string{
+		1: "10/6/0 partial [7 8 9 10]",
+		2: "8/5/3 downloading []",
+		3: "4/0/0 none [1 2 3 4]",
+	})
+}
+
+// A row written before EpisodeSeasons (episodes of two seasons, none
+// recorded): a season joining reads the seasons of the selected files.
+func TestSeasonJoinsEpisodesOfTwoSeasonsOfAnOlderRow(t *testing.T) {
+	ctx := context.Background()
+	e, ih, _ := severalSeasonsPack(t)
+	for _, s := range planOf(t, e, false, 1, 2).Queue {
+		acquireStep(t, e, s)
+	}
+	execAll(t, e, `UPDATE acquisitions SET meta_json=json_remove(meta_json, '$.episodeSeasons')`)
+	acquireStep(t, e, RestStep{Season: 3})
+	if a, err := e.svc.acquisition(ctx, ih); err != nil || fmt.Sprint(a.Meta.Seasons) != "[1 2 3]" || a.Meta.EpisodeSeasons != nil {
+		t.Fatalf("acquisition %+v %v: want seasons [1 2 3]", a.Meta, err)
 	}
 }
