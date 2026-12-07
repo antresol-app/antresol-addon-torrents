@@ -1275,7 +1275,7 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 		}
 	case magnet != "" && seasonPackRequest(req):
 		var joined *AcquireResult
-		if h, joined, err = s.addSeason(ctx, req, &a, opt, nil, magnet, mayBePack(releaseTitle(rel, magnet)), deadline); joined != nil {
+		if h, joined, err = s.addSeason(ctx, req, &a, opt, nil, magnet, mayBePackFor(req, releaseTitle(rel, magnet)), deadline); joined != nil {
 			s.checkDisk() // the season joined a running download: hold it if the disk is full
 			return *joined, nil
 		}
@@ -1304,7 +1304,7 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 			if res.Magnet == "" {
 				mf = res.Torrent
 			}
-			if h, joined, err = s.addSeason(ctx, req, &a, opt, mf, res.Magnet, mayBePack(releaseTitle(rel, res.Magnet)), deadline); joined != nil {
+			if h, joined, err = s.addSeason(ctx, req, &a, opt, mf, res.Magnet, mayBePackFor(req, releaseTitle(rel, res.Magnet)), deadline); joined != nil {
 				s.checkDisk() // the season joined a running download: hold it if the disk is full
 				return *joined, nil
 			}

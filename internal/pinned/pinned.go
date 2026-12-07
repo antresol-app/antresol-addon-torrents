@@ -11,22 +11,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
-	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/extaudio"
+	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
-	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/subtitles"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/tracking"
-	"github.com/antresol-app/antresol-addon-torrents/internal/dashep"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer/cardigann"
-	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 	"github.com/antresol-app/antresol/addonkit"
 )
@@ -579,62 +574,13 @@ func (s *Service) replaceInEngine(ctx context.Context, oldIH string, g got) (rep
 	return true, old, nil
 }
 
-var subtitleExts = subtitles.Codecs
-
 // mediaFile: a file that can belong to an episode (a video, an external
 // audio track or a subtitle).
-func mediaFile(p string) bool {
-	ext := strings.ToLower(path.Ext(p))
-	_, sub := subtitleExts[ext]
-	return organize.IsVideo(p) || extaudio.IsAudio(p) || sub
-}
-
-// fileEpisodes are the episodes a file's own name names: its SxxEyy code
-// (a range counts each episode), an anime-style « - 08», the season from
-// organize.FileSeason or defaultSeason.
-func fileEpisodes(p string, defaultSeason int) [][2]int {
-	base := path.Base(p)
-	info := release.Parse(base)
-	first, last := info.Episode, info.EpisodeEnd
-	if first == 0 {
-		// the same numbers organize places the file by
-		first, last = dashep.DashEpisodes(base)
-	}
-	if first <= 0 {
-		return nil
-	}
-	if last < first {
-		last = first
-	}
-	season := info.Season
-	if season == 0 {
-		season = organize.FileSeason(p)
-	}
-	if season == 0 {
-		season = defaultSeason
-	}
-	var out [][2]int
-	for e := first; e <= last && e-first < 500; e++ {
-		out = append(out, [2]int{season, e})
-	}
-	return out
-}
+func mediaFile(p string) bool { return acquire.MediaFile(p) }
 
 // EpisodesOf maps each episode a release holds to its files' indexes (the
 // videos and the external audio and subtitle tracks, each by its own name)
 // in index order; padding and other files are left out.
 func EpisodesOf(files []torrent.FileEntry, defaultSeason int) map[[2]int][]int {
-	out := map[[2]int][]int{}
-	for _, f := range files {
-		if f.Padding || !mediaFile(f.Path) {
-			continue
-		}
-		for _, k := range fileEpisodes(f.Path, defaultSeason) {
-			out[k] = append(out[k], f.Index)
-		}
-	}
-	for k := range out {
-		slices.Sort(out[k])
-	}
-	return out
+	return acquire.EpisodesOf(files, defaultSeason)
 }

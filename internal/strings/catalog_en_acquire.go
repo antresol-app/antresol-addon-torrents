@@ -63,6 +63,7 @@ func init() {
 		"Раздача пока не отвечает — у неё нет участников. Попробуйте другую":               "The torrent isn’t responding — it has no peers. Try another one",
 		"В раздаче нет подходящего видео. Попробуйте другую":                               "The torrent has no suitable video. Try another one",
 		"В раздаче нет файлов %d сезона. Выберите другую раздачу":                          "The torrent has no files of season %d. Choose another one",
+		"В раздаче нет %d серии %d сезона. Выберите другую раздачу":                        "The torrent has no episode %d of season %d. Choose another one",
 		"Подождите — раскладываю файлы":                                                    "Please wait — putting the files in place",
 		"Альбом уже скачивается":                                                           "The album is already downloading",
 		"Медиатека недоступна":                                                             "The library is unavailable",

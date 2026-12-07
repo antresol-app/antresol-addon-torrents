@@ -164,7 +164,7 @@ func (s *Service) addSeasonPick(ctx context.Context, req AcquireRequest, a *acqu
 				mf = nil
 			}
 		}
-		fetch := mayBePack(r.Title) || median > 0 && float64(r.Size) > packFactor*float64(median)
+		fetch := mayBePackFor(req, r.Title) || median > 0 && float64(r.Size) > packFactor*float64(median)
 		deadline := time.Now().Add(packFetchTimeout)
 		if fetch && mf == nil {
 			if fetches == maxPackFetches || !req.Background && !time.Now().Before(budgetEnd) {
@@ -235,14 +235,14 @@ func (s *Service) addSeason(ctx context.Context, req AcquireRequest, a *acquisit
 	if _, ok := s.o.Engine.Get(ih); ok {
 		return s.joinSeason(ctx, ih, *a, req, func() (torrent.Handle, error) { return s.o.Engine.AddTorrentFile(ctx, mf, opt) })
 	}
-	files, err := seasonFiles(entries, req.Season)
+	files, perEpisode, err := requestFiles(entries, req)
 	if err != nil {
 		return nil, nil, err
 	}
 	opt.Files = files
 	h, err := s.o.Engine.AddTorrentFile(ctx, mf, opt)
 	if pe := (*torrent.PathInUseError)(nil); errors.As(err, &pe) {
-		res, ok, gerr := s.growSeason(ctx, pe.Owner, *a, req.Season)
+		res, ok, gerr := s.growSeason(ctx, pe.Owner, *a, req)
 		switch {
 		case gerr != nil:
 			return nil, nil, gerr
@@ -250,7 +250,9 @@ func (s *Service) addSeason(ctx context.Context, req AcquireRequest, a *acquisit
 			return nil, &res, nil
 		}
 	}
-	if err == nil && files != nil {
+	if err == nil && files != nil && !perEpisode {
+		// whole seasons are recorded; the episodes asked for one by one
+		// are what the selected files hold (Pending)
 		a.Meta.Seasons = []int{req.Season}
 	}
 	return h, nil, err
@@ -260,7 +262,7 @@ func (s *Service) addSeason(ctx context.Context, req AcquireRequest, a *acquisit
 // joins its download, or (another title's, a stream) the release is
 // added as before: add (the engine answers with the torrent it has).
 func (s *Service) joinSeason(ctx context.Context, ih string, a acquisition, req AcquireRequest, add func() (torrent.Handle, error)) (torrent.Handle, *AcquireResult, error) {
-	res, ok, err := s.growSeason(ctx, ih, a, req.Season)
+	res, ok, err := s.growSeason(ctx, ih, a, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,10 +273,13 @@ func (s *Service) joinSeason(ctx context.Context, ih string, a acquisition, req 
 	return h, nil, err
 }
 
-// growSeason adds season's files to the download ih of the same series
-// (a pack of several seasons downloading some of them): ok false when ih
-// is no download of that series. A whole torrent has the season already.
-func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, season int) (AcquireResult, bool, error) {
+// growSeason adds the files of req's season, or of its episode (an episode
+// request: only that episode's, never those of the episodes the library
+// has) to the download ih of the same series (a pack downloading some of
+// its files): ok false when ih is no download of that series. A whole
+// torrent has them already.
+func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, req AcquireRequest) (AcquireResult, bool, error) {
+	season := req.Season
 	h, ok := s.o.Engine.Get(ih)
 	if !ok {
 		return AcquireResult{}, false, nil
@@ -300,6 +305,22 @@ func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, s
 		// a whole torrent (or no file list yet: a magnet, added whole) has
 		// the season already; it records no seasons and is organized whole
 		return s.existingResult(ih), true, nil
+	}
+	if req.Episode > 0 {
+		sel, err := episodeFiles(entriesOf(files), season, req.Episode)
+		if err != nil {
+			return AcquireResult{}, false, err
+		}
+		if sel != nil {
+			if _, ok := s.o.Engine.(selectionGrower); !ok {
+				return AcquireResult{}, false, nil
+			}
+			if _, err := s.growFiles(ctx, a, files, sel); err != nil {
+				return AcquireResult{}, false, err
+			}
+			return s.existingResult(ih), true, nil
+		}
+		// the files tell no episodes: the season's, as for a season request
 	}
 	var add []int
 	sel, err := seasonFiles(entriesOf(files), season)

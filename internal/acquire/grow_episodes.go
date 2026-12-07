@@ -105,6 +105,13 @@ func (s *Service) growEpisodes(ctx context.Context, ih string, all []torrent.Fil
 	case a.Kind != KindSeries:
 		return false, uerr(ErrInvalid, msgNotADownload)
 	}
+	return s.growFiles(ctx, a, all, files)
+}
+
+// growFiles adds files to the selection of the series download a (its
+// files all) with s.mu held: see growEpisodes.
+func (s *Service) growFiles(ctx context.Context, a acquisition, all []torrent.FileInfo, files []int) (grew bool, err error) {
+	ih := a.InfoHash
 	if !partial(all) {
 		return false, nil // a whole torrent has them already
 	}
