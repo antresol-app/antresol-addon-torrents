@@ -1,3 +1,8 @@
+## Watching is not downloading
+
+- A film that is only watched online is no longer listed as a download: the downloads page shows it under «Watching now», and it is left out of «Downloading: N» and the header count.
+- On a core that draws progress (0.8.47 and later) the header download badge shows the downloads' overall progress as a ring around its arrow.
+
 ## Download the rest of a series
 
 - The download sheet of a series now shows each season's state (downloaded, «6 of 10 episodes», none, downloading) and offers «Everything missing» or «Pick seasons». The button says exactly what will be queued («Download: 4 episodes + 1 season»).
