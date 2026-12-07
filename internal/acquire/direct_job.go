@@ -226,7 +226,8 @@ func (s *Service) directViews(nameOf func(uid string) string) []TorrentView {
 
 // removeDirect cancels a running direct download or forgets a finished
 // one. The placed file stays: it is part of the library now.
-func (s *Service) removeDirect(id string) error {
+// A finished one's history row moves to the top: it left now.
+func (s *Service) removeDirect(ctx context.Context, id string) error {
 	s.direct.mu.Lock()
 	j, ok := s.direct.jobs[id]
 	delete(s.direct.jobs, id)
@@ -235,6 +236,12 @@ func (s *Service) removeDirect(id string) error {
 		return uerr(ErrNotFound, "Загрузка не найдена")
 	}
 	j.cancel()
+	j.mu.Lock()
+	done := j.status == DirectDone
+	j.mu.Unlock()
+	if done {
+		s.directLeft(ctx, id)
+	}
 	return nil
 }
 

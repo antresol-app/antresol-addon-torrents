@@ -38,6 +38,11 @@ type Acquire interface {
 	TorrentStatus(ih string, file int) (acquire.StreamStatus, error)
 	Connectivity() (torrent.Connectivity, bool)
 	SetStreamCacheBytes(n int64)
+	// «История»: the downloads that left the list with their files in
+	// the library (history.go of acquire).
+	History(ctx context.Context) ([]acquire.HistoryEntry, error)
+	ForgetHistory(ctx context.Context, ih string) error
+	ClearHistory(ctx context.Context) error
 }
 
 // NoSeeding is what the settings need of *boot.NoSeed, the only owner of
@@ -117,6 +122,9 @@ func Routes(d Deps) http.Handler {
 	mux.HandleFunc("PUT /api/admin/torrents/{ih}/keep-listed", dl.keepListed)
 	mux.HandleFunc("GET /api/admin/torrents/{ih}/status", dl.status)
 	mux.HandleFunc("GET /api/admin/engine", dl.engine)
+	mux.HandleFunc("GET /api/admin/history", dl.history)
+	mux.HandleFunc("DELETE /api/admin/history/{ih}", dl.forgetHistory)
+	mux.HandleFunc("DELETE /api/admin/history", dl.clearHistory)
 	src := &sources{d}
 	mux.HandleFunc("GET /api/admin/sources/catalog", src.catalog)
 	mux.HandleFunc("GET /api/admin/sources/catalog/{id}", src.catalogEntry)

@@ -1,20 +1,21 @@
 // «Загрузки»: every torrent as a row of a list (DownloadRow) — poster,
 // name, status, progress, the row's action and its «⋯» menu. Live through
 // torrent.progress. Downloads first, then the films only watched online
-// (watching.ts), then the seeding ones. A segmented
+// (watching.ts), then the seeding ones, and last «История»: the downloads
+// that left the list with their files in the library. A segmented
 // switcher picks the section (films, series, music, books) and a menu sorts
 // and filters; both live in the URL (?kind, ?sort, ?watch, ?status).
 import { ApiError, useEvents, Icon, MEDIA_SEGMENTS, mediaSegmentIcon, mediaSegmentOf, useMediaSegments, useUrlView, ViewMenu, ViewToolbar, type MediaSegment, type ViewSpec, locale, ui, core } from '@antresol/addon-sdk'
-import { getTorrents } from '../api'
-import { type Torrent } from '../types'
+import { clearHistory, getHistory, getTorrents } from '../api'
+import { type HistoryEntry, type Torrent } from '../types'
 import { useT, type Key } from '../i18n'
 import { setTitle } from '../title'
 import { isWatching } from '../watching'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DownloadRow } from './DownloadRow'
+import { DownloadRow, HistoryRow } from './DownloadRow'
 import m from './Manage.module.css'
 
-const { Button, GroupedSection, SegmentedControl, Spinner } = ui
+const { Button, GroupedSection, SegmentedControl, Sheet, Spinner } = ui
 
 export { directStatusLabel, replacePath } from './DownloadRow'
 
@@ -161,11 +162,25 @@ export function Downloads() {
     const id = window.setInterval(() => void check(), DISK_CHECK_MS) // the banner appears and clears while the page is open
     return () => window.clearInterval(id)
   }, [])
+  // «История»: loaded with the list; a failure leaves the list as it is (no history shown)
+  const [history, setHistory] = useState<HistoryEntry[]>([])
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const loadHistory = useCallback(() => {
+    getHistory().then(
+      (h) => setHistory(Array.isArray(h) ? h : []),
+      () => {},
+    )
+  }, [])
+  // the downloads of the last list: one that is gone from it may be in history now
+  const listed = useRef<Set<string>>(new Set())
   const load = useCallback((quiet = false) => {
     if (!quiet) setState({ status: 'loading' })
+    loadHistory()
     getTorrents().then(
       (list) => {
         watched.current = new Map(list.filter((x) => x.watched !== undefined).map((x) => [x.infoHash, x.watched!]))
+        listed.current = new Set(list.map((x) => x.infoHash))
         setState({ status: 'ready', list })
       },
       (e: unknown) => !quiet && setState({ status: 'error', message: e instanceof ApiError ? e.message : t('common.loadFailed') }),
@@ -179,7 +194,13 @@ export function Downloads() {
   const reload = useCallback(() => load(true), [load])
   useEvents(
     (e) => {
-      if (Array.isArray(e.data)) setState({ status: 'ready', list: withWatched(e.data as Torrent[]) })
+      if (!Array.isArray(e.data)) return
+      const list = e.data as Torrent[]
+      const now = new Set(list.map((x) => x.infoHash))
+      // a download left the list (released, removed): history has it now
+      if ([...listed.current].some((ih) => !now.has(ih))) loadHistory()
+      listed.current = now
+      setState({ status: 'ready', list: withWatched(list) })
     },
     ['addon.torrents.admin.progress'],
   )
@@ -196,7 +217,7 @@ export function Downloads() {
   const parkedAll = all.filter((t) => t.status === 'seeding' && t.parked)
 
   // the SDK's helper names «all» in the core's words; this page says it in its own
-  const segments = useMediaSegments(all.map((x) => x.kind), view.segment, 'mfiles.seg.all').map((s) =>
+  const segments = useMediaSegments([...all.map((x) => x.kind), ...history.map((x) => x.kind)], view.segment, 'mfiles.seg.all').map((s) =>
     s.value === 'all' ? { ...s, label: t('downloads.seg.all') } : s,
   )
   const inSegment = filterTorrents(all, { segment: view.segment, watch: 'all', status: 'all' })
@@ -207,6 +228,16 @@ export function Downloads() {
   const seeding = list.filter((t) => t.status === 'seeding' && !t.parked)
   const parked = list.filter((t) => t.status === 'seeding' && t.parked)
   const filtered = view.watch !== 'all' || view.status !== 'all'
+  // history is what left the list: no status, no watched mark — the filters leave it out
+  const past = filtered ? [] : history.filter((h) => view.segment === 'all' || segmentOf(h.kind) === view.segment)
+  const any = all.length > 0 || history.length > 0
+  const clearAll = () => {
+    setClearing(true)
+    clearHistory().then(
+      () => (setHistory([]), setConfirmClear(false), setClearing(false)),
+      () => (loadHistory(), setConfirmClear(false), setClearing(false)),
+    )
+  }
 
   return (
     <section aria-labelledby="dl-title">
@@ -249,20 +280,20 @@ export function Downloads() {
           </Button>
         </div>
       )}
-      {state.status === 'ready' && all.length === 0 && (
+      {state.status === 'ready' && !any && (
         <div className={m.empty}>
           <Icon name="download" size={40} strokeWidth={1.4} />
           <h3>{t('downloads.empty')}</h3>
           <p>{t('downloads.emptyHint')}</p>
         </div>
       )}
-      {state.status === 'ready' && all.length > 0 && (
+      {state.status === 'ready' && any && (
         <ViewToolbar>
           <SegmentedControl label={t('downloads.seg.label')} segments={segments} value={view.segment} onChange={(segment) => setView({ segment })} />
           <DownloadsMenu view={view} set={setView} watchable={watchable} />
         </ViewToolbar>
       )}
-      {state.status === 'ready' && all.length > 0 && list.length === 0 && (
+      {state.status === 'ready' && any && list.length === 0 && past.length === 0 && (
         <div className={m.empty}>
           <Icon name={mediaSegmentIcon(view.segment, 'download')} size={40} strokeWidth={1.4} />
           <h3>{t('downloads.emptySection')}</h3>
@@ -303,6 +334,36 @@ export function Downloads() {
             <DownloadRow key={t.infoHash} t={t} onChanged={reload} />
           ))}
         </GroupedSection>
+      )}
+      {state.status === 'ready' && past.length > 0 && (
+        <GroupedSection
+          title={t('downloads.historyTitle')}
+          footer={
+            <>
+              {t('downloads.historyFoot')}{' '}
+              <Button variant="link" onClick={() => setConfirmClear(true)}>
+                {t('downloads.historyClear')}
+              </Button>
+            </>
+          }
+        >
+          {past.map((h) => (
+            <HistoryRow key={h.infoHash} h={h} onChanged={loadHistory} />
+          ))}
+        </GroupedSection>
+      )}
+      {confirmClear && (
+        <Sheet
+          title={t('downloads.historyClearConfirm')}
+          message={t('downloads.historyClearMessage')}
+          icon={<Icon name="trash" size={34} strokeWidth={1.6} />}
+          busy={clearing}
+          onCancel={() => setConfirmClear(false)}
+          actions={[
+            { label: t('common.cancel'), kind: 'cancel', run: () => setConfirmClear(false) },
+            { label: t('downloads.historyClearAction'), kind: 'destructive', run: clearAll },
+          ]}
+        />
       )}
     </section>
   )

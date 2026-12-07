@@ -258,14 +258,14 @@ func (s *Service) ReleaseNow(ctx context.Context, ih string) error {
 func (s *Service) releaseOne(ctx context.Context, ih string) error {
 	ih = strings.ToLower(ih)
 	if s.dataInLibrary(ctx, ih) {
-		err := s.removeWith(ctx, ih, func() error { return s.o.Engine.Remove(ctx, ih, false) })
+		err := s.removeWith(ctx, ih, HistoryReleased, func() error { return s.o.Engine.Remove(ctx, ih, false) })
 		if err == nil {
 			s.removed(ih)
 		}
 		if err != nil {
 			return err
 		}
-	} else if err := s.Remove(ctx, ih, true); err != nil {
+	} else if err := s.removeAs(ctx, ih, true, HistoryReleased); err != nil {
 		return err
 	}
 	if err := s.o.Library.UnbindRef(ctx, ih); err != nil {

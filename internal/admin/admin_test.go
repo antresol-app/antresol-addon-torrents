@@ -43,6 +43,9 @@ type fakeAcquire struct {
 	releasable acquire.Releasable
 	releaseErr error
 	countErr   error // what Releasable fails with
+	// history is what History answers (historyErr: it fails)
+	history    []acquire.HistoryEntry
+	historyErr error
 }
 
 func newFakeAcquire() *fakeAcquire {
@@ -128,6 +131,20 @@ func (f *fakeAcquire) TorrentStatus(ih string, file int) (acquire.StreamStatus, 
 		return acquire.StreamStatus{}, err
 	}
 	return f.status, nil
+}
+func (f *fakeAcquire) History(context.Context) ([]acquire.HistoryEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.historyErr != nil {
+		return nil, f.historyErr
+	}
+	return append([]acquire.HistoryEntry{}, f.history...), nil
+}
+func (f *fakeAcquire) ForgetHistory(_ context.Context, ih string) error {
+	return f.call("forget-history", ih)
+}
+func (f *fakeAcquire) ClearHistory(context.Context) error {
+	return f.call("clear-history", "*")
 }
 func (f *fakeAcquire) Connectivity() (torrent.Connectivity, bool) {
 	if f.conn == nil {
@@ -296,6 +313,9 @@ var everyRoute = [][2]string{
 	{"PUT", "/api/admin/settings"},
 	{"PUT", "/api/admin/settings/no-seeding"},
 	{"PUT", "/api/admin/settings/flaresolverr"},
+	{"GET", "/api/admin/history"},
+	{"DELETE", "/api/admin/history/aa"},
+	{"DELETE", "/api/admin/history"},
 }
 
 func TestAdmin_NonAdminRefused(t *testing.T) {
@@ -864,5 +884,40 @@ func TestReleaseAfterDownload_CountFailureKeepsSetting(t *testing.T) {
 	w := e.do("GET", "/api/admin/settings/release-after-download", "", &admin)
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.On {
 		t.Fatalf("get: %d %s", w.Code, w.Body)
+	}
+}
+
+// «История»: the list as the service has it (an empty list as []), one row
+// forgotten, every row cleared; a row that is not there is an error.
+func TestHistory_Routes(t *testing.T) {
+	e := newEnv(t, false, false)
+	if w := e.do("GET", "/api/admin/history", "", &admin); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatalf("empty history: %d %s", w.Code, w.Body)
+	}
+	e.acq.history = []acquire.HistoryEntry{{InfoHash: "dd", Kind: "series", Title: "Миллиарды", Season: 1, Size: 34, Files: 12,
+		Paths: []string{"/media/series/Миллиарды/Season 01/e1.mkv"}, EndedAt: "2026-12-07T16:35:25Z", Reason: acquire.HistoryReleased}}
+	var list []acquire.HistoryEntry
+	w := e.do("GET", "/api/admin/history", "", &admin)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list) != 1 || list[0].Title != "Миллиарды" || list[0].Reason != "released" {
+		t.Fatalf("history: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("DELETE", "/api/admin/history/dd", "", &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("forget: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("DELETE", "/api/admin/history", "", &admin); w.Code != http.StatusNoContent {
+		t.Fatalf("clear: %d %s", w.Code, w.Body)
+	}
+	// a row that is not there: the service's error answers (acquire's
+	// ForgetHistory says it in words: a 404 there, see its test)
+	e.acq.failIH = "zz"
+	if w := e.do("DELETE", "/api/admin/history/zz", "", &admin); w.Code < 400 {
+		t.Fatalf("forget a missing row: %d %s", w.Code, w.Body)
+	}
+	if got := strings.Join(e.acq.calls, ","); got != "forget-history dd,clear-history *,forget-history zz" {
+		t.Fatalf("calls %s", got)
+	}
+	e.acq.historyErr = errors.New("disk")
+	if w := e.do("GET", "/api/admin/history", "", &admin); w.Code != http.StatusInternalServerError {
+		t.Fatalf("failing history: %d %s", w.Code, w.Body)
 	}
 }

@@ -317,6 +317,7 @@ func (s *Service) runDirect(ctx context.Context, job *directJob, body io.Reader,
 		s.o.Changed()
 	}
 	job.finish(placed, "")
+	s.recordDirect(ctx, job, placed)
 	s.publish(events.LibraryUpdated, map[string]any{"kind": job.kind, "title": job.title, "path": placed, "infoHash": job.id})
 	s.finished(Finished{Key: job.id, Kind: job.kind, Title: job.title, AddedByUID: job.addedByUID})
 	s.checkDisk()

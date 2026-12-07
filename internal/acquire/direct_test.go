@@ -526,7 +526,7 @@ func TestDirectQueueCapped(t *testing.T) {
 	if n := len(e.svc.directViews(func(string) string { return "" })); n != maxDirectAtOnce+maxDirectQueued {
 		t.Fatalf("%d jobs listed, want %d", n, maxDirectAtOnce+maxDirectQueued)
 	}
-	if err := e.svc.removeDirect(last.InfoHash); err != nil {
+	if err := e.svc.removeDirect(context.Background(), last.InfoHash); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

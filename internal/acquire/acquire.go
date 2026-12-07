@@ -661,7 +661,7 @@ func (s *Service) dropStream(ctx context.Context, ih string) error {
 }
 
 func (s *Service) dropStreamWith(ctx context.Context, ih string, drop func() error) error {
-	err := s.removeWith(ctx, ih, drop)
+	err := s.removeWith(ctx, ih, HistoryRemoved, drop)
 	if err == nil {
 		s.removed(ih)
 	}
@@ -2181,19 +2181,27 @@ func (s *Service) Organizing(ih string) bool {
 // files in place (moved over from another client, or downloaded into a
 // library folder) leaves those, and the folders holding them. Taking a
 // title out of the library is the title page's delete (files.ItemDelete).
+// A download that was put into the library stays in «История»
+// (HistoryRemoved).
 func (s *Service) Remove(ctx context.Context, ih string, deleteData bool) error {
-	err := s.remove(ctx, ih, deleteData)
+	return s.removeAs(ctx, ih, deleteData, HistoryRemoved)
+}
+
+// removeAs is Remove with why the download leaves (its history row's
+// reason).
+func (s *Service) removeAs(ctx context.Context, ih string, deleteData bool, reason string) error {
+	err := s.remove(ctx, ih, deleteData, reason)
 	if err == nil {
 		s.removed(ih)
 	}
 	return err
 }
 
-func (s *Service) remove(ctx context.Context, ih string, deleteData bool) error {
+func (s *Service) remove(ctx context.Context, ih string, deleteData bool, reason string) error {
 	if IsDirect(ih) {
-		return s.removeDirect(ih)
+		return s.removeDirect(ctx, ih)
 	}
-	return s.removeWith(ctx, ih, func() error {
+	return s.removeWith(ctx, ih, reason, func() error {
 		if deleteData {
 			if dk, root, keep, ok, err := s.libraryKeep(ctx, ih); err != nil {
 				return err
@@ -2205,8 +2213,9 @@ func (s *Service) remove(ctx context.Context, ih string, deleteData bool) error 
 	})
 }
 
-// removeWith is Remove with drop removing the torrent from the engine.
-func (s *Service) removeWith(ctx context.Context, ih string, drop func() error) error {
+// removeWith is Remove with drop removing the torrent from the engine; a
+// download that was put into the library gets its history row (reason).
+func (s *Service) removeWith(ctx context.Context, ih, reason string, drop func() error) error {
 	key := strings.ToLower(ih)
 	s.mu.Lock()
 	if s.organizing[key] {
@@ -2223,12 +2232,12 @@ func (s *Service) removeWith(ctx context.Context, ih string, drop func() error) 
 		s.forgetTracks(key)
 		s.mu.Unlock()
 	}()
+	// what history keeps of it, read before the engine forgets it
+	snap := s.historySnapshot(ctx, key)
 	if err := drop(); err != nil {
 		return notFound(err)
 	}
-	if _, err := s.o.DB.ExecContext(ctx, `DELETE FROM acquisitions WHERE infohash=?`, strings.ToLower(ih)); err != nil {
-		s.log.Warn("delete acquisition", "infohash", ih, "err", err)
-	}
+	s.forgetAcquisition(ctx, key, snap, reason)
 	return nil
 }
 

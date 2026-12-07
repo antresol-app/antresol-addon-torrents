@@ -101,6 +101,38 @@ export interface Torrent {
   keepListed?: boolean
 }
 
+/** Why a download left the list: released after download, removed by the admin, a direct download no longer listed. */
+export type HistoryReason = 'released' | 'removed' | 'direct' | (string & {})
+
+/** GET x/admin/history: a download that left the list with its files in the library (acquire.HistoryEntry). */
+export interface HistoryEntry {
+  infoHash: string
+  kind: Torrent['kind']
+  title: string
+  year?: number
+  /** The movie or series it was added for (and season, absent = all); absent = not a TMDB title. */
+  tmdbId?: number
+  season?: number
+  episode?: number
+  /** The torrent's (or the file's) own name. */
+  name?: string
+  /** A file of the server's image cache; absent = none kept. */
+  poster?: string
+  /** Bytes downloaded, and the library files it became. */
+  size: number
+  files: number
+  paths: string[]
+  /** The library item to open when it is not a TMDB title (the album, the book). */
+  itemId?: number
+  addedByName?: string
+  /** RFC 3339. */
+  addedAt?: string
+  completedAt?: string
+  organizedAt?: string
+  endedAt: string
+  reason: HistoryReason
+}
+
 /** GET x/admin/settings/release-after-download: the setting and what turning it on would release now. */
 export interface ReleaseSetting {
   on: boolean

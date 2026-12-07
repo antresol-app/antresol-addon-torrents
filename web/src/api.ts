@@ -15,6 +15,7 @@ import type {
   EngineStatus,
   Follow,
   FollowResolution,
+  HistoryEntry,
   MigrateConnect,
   MigrateConnectRequest,
   MigrateReport,
@@ -79,6 +80,12 @@ export const keepListedTorrent = (infoHash: string, on: boolean) => api.put<void
 export const releaseTorrent = (infoHash: string) => api.post<void>(`admin/torrents/${ih(infoHash)}/release`)
 export const deleteTorrent = (infoHash: string, deleteData: boolean) =>
   api.del<void>(`admin/torrents/${ih(infoHash)}${q({ data: deleteData ? '1' : '0' })}`)
+/** «История»: the downloads that left the list with their files in the library, newest first. */
+export const getHistory = (signal?: AbortSignal) => api.get<HistoryEntry[]>('admin/history', signal)
+/** «Убрать из истории»: the row goes, the library's files stay. */
+export const forgetHistory = (infoHash: string) => api.del<void>(`admin/history/${ih(infoHash)}`)
+/** «Очистить историю»: every row goes, the files stay. */
+export const clearHistory = () => api.del<void>('admin/history')
 export const getEngine = (signal?: AbortSignal) => api.get<EngineStatus>('admin/engine', signal)
 
 export const getSources = (signal?: AbortSignal) => api.get<Source[]>('admin/sources', signal)

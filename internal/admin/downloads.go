@@ -165,3 +165,35 @@ func (d *downloads) engine(w http.ResponseWriter, r *http.Request) {
 	}
 	addonkit.WriteJSON(w, http.StatusOK, c)
 }
+
+// GET /api/admin/history: «История», newest first (acquire.History).
+func (d *downloads) history(w http.ResponseWriter, r *http.Request) {
+	h, err := d.Acquire.History(r.Context())
+	if err != nil {
+		httpx.InternalErr(w, r, "admin", "history", err)
+		return
+	}
+	if h == nil {
+		h = []acquire.HistoryEntry{}
+	}
+	addonkit.WriteJSON(w, http.StatusOK, h)
+}
+
+// DELETE /api/admin/history/{ih}: «Убрать из истории»; the library's
+// files stay.
+func (d *downloads) forgetHistory(w http.ResponseWriter, r *http.Request) {
+	if err := d.Acquire.ForgetHistory(r.Context(), r.PathValue("ih")); err != nil {
+		httpx.AcquireErr(w, r, "admin", "forget history", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// DELETE /api/admin/history: «Очистить историю»; the files stay.
+func (d *downloads) clearHistory(w http.ResponseWriter, r *http.Request) {
+	if err := d.Acquire.ClearHistory(r.Context()); err != nil {
+		httpx.InternalErr(w, r, "admin", "clear history", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

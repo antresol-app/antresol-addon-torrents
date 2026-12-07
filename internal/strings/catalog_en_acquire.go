@@ -91,6 +91,7 @@ func init() {
 		"Слишком много загрузок в очереди — подождите":                    "Too many downloads are queued — wait for some to finish",
 		"Загрузка прервана: сервер останавливается":                       "Download interrupted: the server is shutting down",
 		"Загрузка отменена":                                               "Download canceled",
+		"Этой загрузки нет в истории":                                     "This download is not in History",
 		"Загрузка не найдена":                                             "Download not found",
 		"Не удалось скачать файл: %s":                                     "Couldn’t download the file: %s",
 		"Файл больше 500 МБ":                                              "The file is larger than 500 MB",

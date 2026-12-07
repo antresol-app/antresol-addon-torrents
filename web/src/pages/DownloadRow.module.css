@@ -86,8 +86,10 @@
 .item[data-state='error'] .word {
   color: var(--destructive-text);
 }
-/* seeding is the quiet state: a grey word, a small green ↑ */
-.item[data-state='seeding'] .word {
+/* seeding is the quiet state: a grey word, a small green ↑; a row of
+   «История» (it left the list) is as quiet */
+.item[data-state='seeding'] .word,
+.item[data-state='history'] .word {
   font: var(--t-footnote);
   color: var(--label-2);
 }

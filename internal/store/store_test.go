@@ -39,11 +39,11 @@ func versions(t *testing.T, d *sql.DB) []int {
 }
 
 // TestStore_MigratesFresh: a new torrents.db gets the twelve replayed
-// migrations, the addon's own ones (0013–0018) and the family's tables; no core
+// migrations, the addon's own ones (0013–0019) and the family's tables; no core
 // table is referenced (a follow of user 42 goes in with no users table).
 func TestStore_MigratesFresh(t *testing.T) {
 	d := open(t, filepath.Join(t.TempDir(), "torrents.db"))
-	if got, want := versions(t, d), []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}; !slices.Equal(got, want) {
+	if got, want := versions(t, d), []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}; !slices.Equal(got, want) {
 		t.Fatalf("versions %v, want %v", got, want)
 	}
 	for _, tbl := range []string{"torrents", "torrent_pieces", "sources", "acquisitions", "follows", "release_attempts", "release_switch_failures", "pinned_releases"} {
@@ -98,6 +98,21 @@ func TestStore_MigratesFresh(t *testing.T) {
 	if _, err := d.Exec(`INSERT INTO pending_unbinds (infohash) VALUES ('ab')`); err == nil {
 		t.Fatal("one pending unbind per infohash")
 	}
+	// 0019: the downloads that left the list with their files in the
+	// library, one row each, newest first by ended_at
+	if _, err := d.Exec(`INSERT INTO download_history (infohash, kind, title, ended_at, end_reason) VALUES ('ab', 'movie', 'Матрица', '2026-12-07T16:35:25Z', 'released')`); err != nil {
+		t.Fatalf("history row: %v", err)
+	}
+	var h struct {
+		tmdb, size, files int64
+		paths, poster     string
+	}
+	if err := d.QueryRow(`SELECT tmdb_id, size, files, paths_json, poster FROM download_history WHERE infohash='ab'`).Scan(&h.tmdb, &h.size, &h.files, &h.paths, &h.poster); err != nil || h.paths != "[]" || h.tmdb != 0 || h.size != 0 || h.files != 0 || h.poster != "" {
+		t.Fatalf("history defaults %+v %v", h, err)
+	}
+	if _, err := d.Exec(`INSERT INTO download_history (infohash, kind, title, ended_at, end_reason) VALUES ('ab', 'movie', 'Матрица', 'x', 'removed')`); err == nil {
+		t.Fatal("one history row per infohash")
+	}
 	var fk int
 	if err := d.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys %d %v", fk, err)
@@ -120,7 +135,7 @@ func TestStore_Reopen(t *testing.T) {
 	}
 	d.Close()
 	d = open(t, p)
-	if got := versions(t, d); len(got) != 18 {
+	if got := versions(t, d); len(got) != 19 {
 		t.Fatalf("versions %v", got)
 	}
 	var n int

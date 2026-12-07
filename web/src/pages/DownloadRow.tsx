@@ -11,11 +11,11 @@
 import { memo, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ApiError, Icon, type IconName, mediaKindIcon, formatPercent, formatRate, formatSize, useIsCompact, ui, core } from '@antresol/addon-sdk'
-import { deleteTorrent, dismissTorrentNote, forceOrganizeTorrent, keepListedTorrent, organizeTorrent, pauseTorrent, promoteTorrent, releaseTorrent, resumeTorrent } from '../api'
-import { type Torrent } from '../types'
+import { deleteTorrent, dismissTorrentNote, forgetHistory, forceOrganizeTorrent, keepListedTorrent, organizeTorrent, pauseTorrent, promoteTorrent, releaseTorrent, resumeTorrent } from '../api'
+import { type HistoryEntry, type Torrent } from '../types'
 import { StalledNote } from '../StalledNote'
 import { tr, useT, type Key } from '../i18n'
-import { torrentStatusLabel } from '../format'
+import { ago, torrentStatusLabel } from '../format'
 import styles from './DownloadRow.module.css'
 
 const { Sheet, Badge, Button, Checkbox, IconButton, SwipeRow, Menu, MenuItem, MenuSeparator, ProgressBar } = ui
@@ -23,20 +23,21 @@ const { Sheet, Badge, Button, Checkbox, IconButton, SwipeRow, Menu, MenuItem, Me
 const posterCache = new Map<number, string>()
 
 /** The cover: the one the server kept when the download was added, else the library item's. */
-function usePoster(t: Torrent): string | undefined {
-  const [src, setSrc] = useState(() => (t.itemId != null ? posterCache.get(t.itemId) : undefined))
+function usePoster(t: { poster?: string; itemId?: number | null }): string | undefined {
+  const itemId = t.itemId ?? null
+  const [src, setSrc] = useState(() => (itemId != null ? posterCache.get(itemId) : undefined))
   useEffect(() => {
-    if (t.poster || src || t.itemId == null) return
+    if (t.poster || src || itemId == null) return
     const ac = new AbortController()
-    core.getItem(t.itemId, ac.signal).then(
+    core.getItem(itemId, ac.signal).then(
       (it) => {
-        posterCache.set(t.itemId!, it.poster)
+        posterCache.set(itemId, it.poster)
         setSrc(it.poster)
       },
       () => {},
     )
     return () => ac.abort()
-  }, [t.itemId, t.poster, src])
+  }, [itemId, t.poster, src])
   return core.imageUrl(t.poster || src, 160)
 }
 
@@ -418,3 +419,116 @@ function DownloadRowView({ t, onChanged }: RowProps) {
     </SwipeRow>
   )
 }
+
+/**
+ * Where «Открыть в медиатеке» of a history row goes: the title's page for a
+ * movie or series (by TMDB id), else the library item the files became;
+ * undefined when neither is known.
+ */
+export function historyPath(h: HistoryEntry): string | undefined {
+  if (h.tmdbId && (h.kind === 'movie' || h.kind === 'series')) return `/title/${h.kind}/${h.tmdbId}`
+  if (h.itemId != null) return `/item/${h.itemId}`
+  return undefined
+}
+
+const HISTORY_WORD: Record<string, Key> = {
+  released: 'downloads.history.released',
+  removed: 'downloads.history.removed',
+  direct: 'downloads.history.direct',
+}
+
+type HistoryProps = { h: HistoryEntry; onChanged: () => void }
+
+/**
+ * A row of «История»: a download that left the list, its files in the
+ * library. The row of the other sections — the same poster, paddings and
+ * trailing column — quiet like a seeding one: why it left and when, how
+ * big, how many files, who added it; «Открыть в медиатеке» in the slot and
+ * «Убрать из истории» (the files stay) in «⋯» and a swipe away.
+ */
+export const HistoryRow = memo(function HistoryRow({ h, onChanged }: HistoryProps) {
+  const tl = useT()
+  const navigate = useNavigate()
+  const compact = useIsCompact()
+  const poster = usePoster(h)
+  const [busy, setBusy] = useState('')
+  const [problem, setProblem] = useState('')
+  const name = h.title || h.name || tl('common.untitled')
+  const open = historyPath(h)
+  const forget = async () => {
+    setBusy('forget')
+    setProblem('')
+    try {
+      await forgetHistory(h.infoHash)
+      onChanged()
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : tl('downloads.failedRetry'))
+    } finally {
+      setBusy('')
+    }
+  }
+  const meta: string[] = []
+  if (h.season) meta.push(tl('rest.season', { season: h.season }))
+  const when = ago(h.endedAt)
+  if (when) meta.push(when)
+  if (h.size > 0) meta.push(formatSize(h.size))
+  // a phone keeps the line short: the files are detail
+  if (h.files > 0 && !compact) meta.push(tl('downloads.history.files', { count: h.files }))
+  if (h.addedByName && !compact) meta.push(tl('downloads.addedBy', { name: h.addedByName }))
+  const word = HISTORY_WORD[h.reason] ? tl(HISTORY_WORD[h.reason]!) : h.reason
+  const openLabel = tl('downloads.history.open')
+  return (
+    <SwipeRow
+      className={styles.item}
+      contentClassName={styles.row}
+      data-testid="history-card"
+      data-state="history"
+      actions={[
+        ...(open ? [{ key: 'open', label: openLabel, icon: 'arrowRight' as const, tone: 'accent' as const, disabled: !!busy, onSelect: () => navigate(open) }] : []),
+        { key: 'forget', label: tl('downloads.history.forgetShort'), icon: 'minusCircle' as const, tone: 'destructive' as const, disabled: !!busy, onSelect: () => void forget() },
+      ]}
+    >
+      <div className={styles.poster}>{poster ? <img src={poster} alt="" loading="lazy" /> : <Icon name={mediaKindIcon(h.kind)} size={20} />}</div>
+      <div className={styles.main}>
+        <p className={styles.name} title={h.name || name}>
+          {name}
+        </p>
+        <p className={styles.status}>
+          <span className={styles.word}>{word}</span>
+          {h.reason === 'direct' && <Badge round>{tl('downloads.badge.direct')}</Badge>}
+          {meta.map((x) => (
+            <span key={x} className={styles.meta}>
+              {x}
+            </span>
+          ))}
+        </p>
+        {problem && (
+          <p className={styles.problem} data-tone="error" role="alert">
+            {problem}
+          </p>
+        )}
+      </div>
+      <div className={styles.trailing}>
+        {!compact && (open ? <IconButton size="sm" icon="arrowRight" label={openLabel} disabled={!!busy} onClick={() => navigate(open)} /> : <span className={styles.slot} aria-hidden />)}
+        {/* nothing to open: «Убрать из истории» in the «⋯» column, never a menu of one item */}
+        {!open ? (
+          <IconButton size="sm" icon="minusCircle" tone="destructive" label={tl('downloads.history.forget')} disabled={!!busy} loading={!!busy} onClick={() => void forget()} />
+        ) : (
+          <Menu
+            label={tl('downloads.actions', { title: name })}
+            placement="bottom-end"
+            trigger={(p) => <IconButton {...p} size="sm" icon="ellipsis" label={tl('downloads.actions', { title: name })} disabled={!!busy} loading={!!busy} />}
+          >
+            {(close) => (
+              <>
+                <MenuItem icon={<Icon name="arrowRight" size={16} />} label={openLabel} onSelect={() => (close(false), navigate(open))} />
+                <MenuSeparator />
+                <MenuItem destructive icon={<Icon name="minusCircle" size={16} />} label={tl('downloads.history.forget')} onSelect={() => (close(false), void forget())} />
+              </>
+            )}
+          </Menu>
+        )}
+      </div>
+    </SwipeRow>
+  )
+})

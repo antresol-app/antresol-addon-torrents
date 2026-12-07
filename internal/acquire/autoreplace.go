@@ -391,7 +391,7 @@ func (s *Service) removeIdle(ctx context.Context, ih string) error {
 	if !ok {
 		return errors.New("acquire: the engine cannot remove an idle download")
 	}
-	return s.removeWith(ctx, ih, func() error { return r.RemoveIfIdle(ctx, ih) })
+	return s.removeWith(ctx, ih, HistoryRemoved, func() error { return r.RemoveIfIdle(ctx, ih) })
 }
 
 // autoRequest is the download request of an acquisition, as its profile
