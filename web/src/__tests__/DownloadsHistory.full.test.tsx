@@ -93,7 +93,7 @@ describe('Downloads: «История»', () => {
     show([], [past(), past({ infoHash: 'r'.repeat(40), title: 'Дюна', kind: 'movie', season: undefined, reason: 'removed' }),
       past({ infoHash: 'direct-1', title: 'Мастер и Маргарита', kind: 'book', tmdbId: undefined, season: undefined, files: 1, reason: 'direct' })])
     const rows = await screen.findAllByTestId('history-card')
-    expect(rows.map((r) => r.querySelector('p:nth-of-type(2) span')?.textContent)).toEqual(['Отпущен', 'Убран из списка', 'Загружено'])
+    expect(rows.map((r) => r.querySelector('.word')?.textContent)).toEqual(['Отпущен', 'Убран из списка', 'Загружено'])
     expect(within(rows[2]!).getByText('прямая загрузка')).toBeInTheDocument()
     expect(within(rows[2]!).getByText('1 файл')).toBeInTheDocument()
   })
@@ -145,11 +145,13 @@ describe('Downloads: «История»', () => {
     expect(writes).toEqual([{ method: 'DELETE', path: 'admin/history/0cde8e877592568f70a1133bd3f2714ca514f4c4' }])
   })
 
-  it('a row with nothing to open has «Убрать из истории» as its button, never a menu of one item', async () => {
+  it('a row with nothing to open has the same «⋯» as the others, with «Убрать из истории» in it', async () => {
     show([], [past({ kind: 'music', tmdbId: undefined, season: undefined, title: 'Сборник' })])
     const row = await screen.findByTestId('history-card')
-    expect(within(row).queryByRole('button', { name: /Действия/ })).toBeNull()
-    fireEvent.click(within(row).getByRole('button', { name: 'Убрать из истории' }))
+    expect(within(row).queryByRole('button', { name: 'Убрать из истории' })).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: /Действия: Сборник/ }))
+    expect(screen.queryByRole('menuitem', { name: 'Открыть в медиатеке' })).toBeNull()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Убрать из истории' }))
     await waitFor(() => expect(screen.queryByTestId('history-card')).toBeNull())
   })
 

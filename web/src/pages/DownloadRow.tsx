@@ -276,13 +276,15 @@ function DownloadRowView({ t, onChanged }: RowProps) {
           {tracksOf || name}
         </p>
         <p className={styles.status}>
-          <span className={styles.word}>
-            {state === 'seeding' && <Icon name="arrowUp" size={12} strokeWidth={2.6} className={styles.seedIcon} />}
-            {statusWord}
+          <span className={styles.lead}>
+            <span className={styles.word}>
+              {state === 'seeding' && <Icon name="arrowUp" size={12} strokeWidth={2.6} className={styles.seedIcon} />}
+              {statusWord}
+            </span>
+            {stream && state !== 'seeding' && <Badge round>{tl('downloads.badge.stream')}</Badge>}
+            {releasable && t.keepListed && <Badge round>{tl('downloads.keepListed')}</Badge>}
+            {direct && <Badge round>{tl('downloads.badge.direct')}</Badge>}
           </span>
-          {stream && state !== 'seeding' && <Badge round>{tl('downloads.badge.stream')}</Badge>}
-          {releasable && t.keepListed && <Badge round>{tl('downloads.keepListed')}</Badge>}
-          {direct && <Badge round>{tl('downloads.badge.direct')}</Badge>}
           {meta.map((x) => (
             <span key={x} className={styles.meta}>
               {x}
@@ -444,7 +446,8 @@ type HistoryProps = { h: HistoryEntry; onChanged: () => void }
  * library. The row of the other sections — the same poster, paddings and
  * trailing column — quiet like a seeding one: why it left and when, how
  * big, how many files, who added it; «Открыть в медиатеке» in the slot and
- * «Убрать из истории» (the files stay) in «⋯» and a swipe away.
+ * «⋯», «Убрать из истории» (the files stay) in «⋯» and a swipe away — the
+ * same «⋯» on every row, even with nothing to open.
  */
 export const HistoryRow = memo(function HistoryRow({ h, onChanged }: HistoryProps) {
   const tl = useT()
@@ -471,8 +474,8 @@ export const HistoryRow = memo(function HistoryRow({ h, onChanged }: HistoryProp
   if (h.season) meta.push(tl('rest.season', { season: h.season }))
   const when = ago(h.endedAt)
   if (when) meta.push(when)
-  if (h.size > 0) meta.push(formatSize(h.size))
-  // a phone keeps the line short: the files are detail
+  // a phone keeps it one line: the size and the files are detail
+  if (h.size > 0 && !compact) meta.push(formatSize(h.size))
   if (h.files > 0 && !compact) meta.push(tl('downloads.history.files', { count: h.files }))
   if (h.addedByName && !compact) meta.push(tl('downloads.addedBy', { name: h.addedByName }))
   const word = HISTORY_WORD[h.reason] ? tl(HISTORY_WORD[h.reason]!) : h.reason
@@ -494,8 +497,11 @@ export const HistoryRow = memo(function HistoryRow({ h, onChanged }: HistoryProp
           {name}
         </p>
         <p className={styles.status}>
-          <span className={styles.word}>{word}</span>
-          {h.reason === 'direct' && <Badge round>{tl('downloads.badge.direct')}</Badge>}
+          <span className={styles.lead}>
+            <span className={styles.word}>{word}</span>
+            {/* a phone keeps it one line: «Загружено» says it in history already */}
+            {h.reason === 'direct' && !compact && <Badge round>{tl('downloads.badge.direct')}</Badge>}
+          </span>
           {meta.map((x) => (
             <span key={x} className={styles.meta}>
               {x}
@@ -510,24 +516,19 @@ export const HistoryRow = memo(function HistoryRow({ h, onChanged }: HistoryProp
       </div>
       <div className={styles.trailing}>
         {!compact && (open ? <IconButton size="sm" icon="arrowRight" label={openLabel} disabled={!!busy} onClick={() => navigate(open)} /> : <span className={styles.slot} aria-hidden />)}
-        {/* nothing to open: «Убрать из истории» in the «⋯» column, never a menu of one item */}
-        {!open ? (
-          <IconButton size="sm" icon="minusCircle" tone="destructive" label={tl('downloads.history.forget')} disabled={!!busy} loading={!!busy} onClick={() => void forget()} />
-        ) : (
-          <Menu
-            label={tl('downloads.actions', { title: name })}
-            placement="bottom-end"
-            trigger={(p) => <IconButton {...p} size="sm" icon="ellipsis" label={tl('downloads.actions', { title: name })} disabled={!!busy} loading={!!busy} />}
-          >
-            {(close) => (
-              <>
-                <MenuItem icon={<Icon name="arrowRight" size={16} />} label={openLabel} onSelect={() => (close(false), navigate(open))} />
-                <MenuSeparator />
-                <MenuItem destructive icon={<Icon name="minusCircle" size={16} />} label={tl('downloads.history.forget')} onSelect={() => (close(false), void forget())} />
-              </>
-            )}
-          </Menu>
-        )}
+        <Menu
+          label={tl('downloads.actions', { title: name })}
+          placement="bottom-end"
+          trigger={(p) => <IconButton {...p} size="sm" icon="ellipsis" label={tl('downloads.actions', { title: name })} disabled={!!busy} loading={!!busy} />}
+        >
+          {(close) => (
+            <>
+              {open && <MenuItem icon={<Icon name="arrowRight" size={16} />} label={openLabel} onSelect={() => (close(false), navigate(open))} />}
+              {open && <MenuSeparator />}
+              <MenuItem destructive icon={<Icon name="minusCircle" size={16} />} label={tl('downloads.history.forget')} onSelect={() => (close(false), void forget())} />
+            </>
+          )}
+        </Menu>
       </div>
     </SwipeRow>
   )

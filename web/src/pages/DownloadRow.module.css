@@ -45,15 +45,29 @@
   text-overflow: ellipsis;
 }
 /* «Загружается · 23 % · 6,7 ГБ из 29,2 ГБ · ↓ 3,1 МБ/с»: the word in the
-   state's colour, the facts in the secondary label, dots between them */
+   state's colour, the facts in the secondary label, dots between them.
+   A dot never starts or ends a line: each fact carries its dot in front
+   (--sep wide) and a fact never breaks; the line is drawn --sep to the
+   left and that strip is clipped, so the dot of a fact that starts a
+   wrapped line falls into it, as does the lead's blank of the same width. */
 .status {
+  --sep: calc(2 * var(--s-1h) + 0.3em);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   row-gap: var(--s-0);
+  margin-left: calc(-1 * var(--sep));
+  clip-path: inset(-2px -2px -2px var(--sep));
   font: var(--t-footnote);
   font-variant-numeric: tabular-nums;
   color: var(--label-2);
+}
+/* the word and its badges: one unit, never split */
+.lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1h);
+  margin-left: var(--sep);
 }
 .word {
   display: inline-flex;
@@ -62,18 +76,15 @@
   font: var(--t-footnote-em);
   color: var(--accent);
 }
-/* one separator for every fact: the same dot and spacing before each; a
-   fact never breaks, a wrapped line starts with its dot */
 .meta {
   white-space: nowrap;
 }
 .meta::before {
   content: '·';
-  margin: 0 var(--s-1h);
+  display: inline-block;
+  width: var(--sep);
+  text-align: center;
   color: var(--label-3);
-}
-.status > span + :not(.meta) {
-  margin-left: var(--s-1h);
 }
 .item[data-state='paused'] .word,
 .item[data-state='done'] .word {
