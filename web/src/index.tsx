@@ -7,7 +7,7 @@
 // draws it, in the interface language.
 import { registerAddon, type EmptyStateAction } from '@antresol/addon-sdk'
 import { ID } from './api'
-import { useActiveDownloads } from './badge/useActiveDownloads'
+import { useActiveDownloads, useDownloadsProgress } from './badge/useActiveDownloads'
 import { useEpisodePlay } from './episodes/useEpisodePlay'
 import { FindAndAddBlock } from './find/FindAndAddBlock'
 import { Follows } from './follow/Follows'
@@ -31,6 +31,18 @@ const k = (key: Key): string => key
 
 /** «Найти и добавить» on an empty library page: «Поиск» with that page's catalog (?dk=); Home's with none. */
 const EMPTY_SCOPES: EmptyStateAction['scope'][] = ['home', 'video', 'music', 'book', 'audiobook', 'comic']
+
+// the admins' count of running downloads beside the navigation («Загрузки: N»),
+// its glyph in a ring of how far they have got (`useProgress`: a core that does
+// not know the field ignores it, so it stays out of the object literal's type check)
+const downloadsBadge = {
+  to: 'downloads',
+  icon: 'download' as const,
+  label: k('badge.label'),
+  useCount: useActiveDownloads,
+  useProgress: useDownloadsProgress,
+  admin: true,
+}
 
 registerAddon(ID, {
   routes: [
@@ -67,8 +79,7 @@ registerAddon(ID, {
     icon: 'search' as const,
     to: scope === 'home' ? '/search' : `/search?dk=${scope}`,
   })),
-  // the admins' count of running downloads beside the navigation («Загрузки: N»)
-  navBadges: [{ to: 'downloads', icon: 'download', label: k('badge.label'), useCount: useActiveDownloads, admin: true }],
+  navBadges: [downloadsBadge],
   // «Одобрить» in «Запросы»: the release picker of the requested title
   requestActions: [{ element: RequestReleaseSheet }],
   statsBlocks: [{ element: SeedingStats, admin: true }],

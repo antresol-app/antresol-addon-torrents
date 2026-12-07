@@ -13,7 +13,7 @@ vi.mock('@antresol/addon-sdk', async (orig) => ({
   },
 }))
 
-import { useActiveDownloads } from '../badge/useActiveDownloads'
+import { progressOf, useActiveDownloads, useDownloadsProgress } from '../badge/useActiveDownloads'
 
 const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
 const t = (status: string) => ({ infoHash: status, status })
@@ -44,5 +44,64 @@ describe('useActiveDownloads', () => {
     expect(result.current).toBe(0)
     act(() => emit!({ type: 'addon.torrents.admin.progress', data: [w('downloading'), t('downloading'), { ...t('queued'), mode: 'download' }] }))
     expect(result.current).toBe(2)
+  })
+})
+
+// useDownloadsProgress: the ring of the same badge — bytes done over bytes of the counted downloads
+const GB = 1e9
+const d = (o: Record<string, unknown>) => ({ infoHash: String(Math.random()), status: 'downloading', mode: 'download', size: 10 * GB, done: 0, ...o })
+
+describe('progressOf', () => {
+  it('is the bytes done over the bytes of every counted download, not the mean of their percents', () => {
+    // 1 of 10 GB and 9 of 10 GB are 50 %; a big one weighs more than a small one
+    expect(progressOf([d({ done: 1 * GB }), d({ done: 9 * GB })])).toBeCloseTo(0.5)
+    expect(progressOf([d({ size: 1 * GB, done: 1 * GB }), d({ size: 99 * GB, done: 0 })])).toBeCloseTo(0.01)
+  })
+
+  it('counts queued and waiting-for-room ones like the count does, and no others', () => {
+    const list = [d({ done: 5 * GB }), d({ status: 'queued', done: 0 }), d({ status: 'waiting_space', done: 0 }), d({ status: 'paused', done: 10 * GB }), d({ status: 'seeding', done: 10 * GB }), d({ status: 'error', done: 10 * GB })]
+    expect(progressOf(list)).toBeCloseTo(5 / 30)
+  })
+
+  it('leaves out a film only watched online, a direct download and one with no size yet', () => {
+    const list = [d({ done: 2 * GB }), d({ mode: 'stream', size: 45 * GB, done: 40 * GB }), d({ direct: true, size: 5 * GB, done: 5 * GB }), d({ status: 'queued', size: 0, done: 0 })]
+    expect(progressOf(list)).toBeCloseTo(0.2)
+  })
+
+  it('is null when nothing is left to measure, so the badge keeps its plain glyph', () => {
+    expect(progressOf([])).toBeNull()
+    expect(progressOf([d({ mode: 'stream' }), d({ status: 'paused' }), d({ status: 'queued', size: 0 }), d({ direct: true })])).toBeNull()
+    expect(progressOf(undefined)).toBeNull()
+    expect(progressOf({ not: 'a list' })).toBeNull()
+  })
+
+  it('stays within 0..1 whatever a row reports', () => {
+    expect(progressOf([d({ done: 99 * GB })])).toBe(1)
+    expect(progressOf([d({ done: -5 })])).toBe(0)
+  })
+})
+
+describe('useDownloadsProgress', () => {
+  it('reads the first list, then every admin.progress; a failed first read is null', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json([d({ done: 4 * GB }), d({ mode: 'stream', done: 9 * GB })])))
+    const { result } = renderHook(() => useDownloadsProgress())
+    expect(result.current).toBeNull()
+    await waitFor(() => expect(result.current).toBeCloseTo(0.4))
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [d({ done: 5 * GB }), d({ done: 7 * GB })] }))
+    expect(result.current).toBeCloseTo(0.6)
+    // everything counted went (finished, paused, watched online): no progress to show
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [d({ status: 'seeding', done: 10 * GB })] }))
+    expect(result.current).toBeNull()
+    // the adults' list is another one
+    act(() => emit!({ type: 'addon.torrents.progress', data: [d({ done: 10 * GB })] }))
+    expect(result.current).toBeNull()
+  })
+
+  it('a failed first read is null, an event that came first is not overwritten by a late answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } })))
+    const { result } = renderHook(() => useDownloadsProgress())
+    await waitFor(() => expect(result.current).toBeNull())
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [d({ done: 5 * GB })] }))
+    expect(result.current).toBeCloseTo(0.5)
   })
 })

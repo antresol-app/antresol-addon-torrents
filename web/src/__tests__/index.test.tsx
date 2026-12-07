@@ -149,6 +149,8 @@ describe('registerAddon("torrents")', () => {
     expect(c?.strings?.ru?.['badge.label']).toBe('Загрузки: {count}')
     expect(c?.strings?.en?.['badge.label']).toBe('Downloads: {count}')
     expect(typeof c?.navBadges?.[0]?.useCount).toBe('function')
+    // the glyph's progress ring (a core that knows `useProgress` draws it)
+    expect(typeof (c?.navBadges?.[0] as { useProgress?: unknown } | undefined)?.useProgress).toBe('function')
     // «Одобрить»'s sheet for every request (no `visible`), the stats block admins' only
     expect(c?.requestActions).toHaveLength(1)
     expect(c?.requestActions?.[0]?.visible).toBeUndefined()
