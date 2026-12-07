@@ -76,6 +76,8 @@ export function filterTorrents(list: Torrent[], v: Omit<DownloadView, 'sort'>): 
     (t) =>
       (v.segment === 'all' || segmentOf(t.kind) === v.segment) &&
       (v.status === 'all' || statusGroup(t) === v.status) &&
+      // «Загружаются» are the downloads: a film only watched online is not one (it stays under «Все», and under «Пауза» or «Ошибка» when it is in that state)
+      !(v.status === 'active' && isWatching(t)) &&
       (v.watch === 'all' || (t.watched !== undefined && t.watched === (v.watch === 'watched'))),
   )
 }

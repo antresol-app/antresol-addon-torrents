@@ -2,10 +2,20 @@
 // download: it has its own section on the downloads page, is left out of
 // «Загружается: N» and out of the header count (see badge.test.tsx).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import type { Torrent } from '../types'
 import { Downloads } from '../pages/Downloads'
+
+// the page's own list events: addon.torrents.admin.progress
+type Ev = { type: string; data: unknown }
+let emit: ((e: Ev) => void) | null = null
+vi.mock('@antresol/addon-sdk', async (orig) => ({
+  ...(await orig<typeof import('@antresol/addon-sdk')>()),
+  useEvents: (h: (e: Ev) => void, types?: readonly string[]) => {
+    emit = (e) => (!types || types.includes(e.type)) && h(e)
+  },
+}))
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 
@@ -16,10 +26,10 @@ const tor = (o: Partial<Torrent>): Torrent => ({
 })
 const watched = (o: Partial<Torrent> = {}) => tor({ infoHash: 'b'.repeat(40), name: 'Games.mkv', title: 'Голодные игры', mode: 'stream', size: 45_000, done: 75, ...o })
 
-function show(list: Torrent[]) {
+function show(list: Torrent[], at = '/downloads') {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (String(input).endsWith('/api/addons/torrents/x/admin/torrents') ? json(list) : json({ error: 'нет' }))))
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <Downloads />
     </MemoryRouter>,
   )
@@ -62,5 +72,44 @@ describe('Downloads: films watched online', () => {
     show([watched({ status: 'seeding', done: 45_000 })])
     await screen.findAllByTestId('torrent-card')
     expect(sections()).toEqual(['Раздаются'])
+  })
+
+  it('a watched film that failed stays under «Смотрят сейчас» with its error, as any failed row shows it', async () => {
+    show([tor({}), watched({ status: 'error', error: 'Файлы раздачи не найдены: /x' })])
+    await screen.findAllByTestId('torrent-card')
+    expect(sections()).toEqual(['Загрузки', 'Смотрят сейчас'])
+    const failed = within(sectionOf('Смотрят сейчас')).getByTestId('torrent-card')
+    expect(failed).toHaveAttribute('data-state', 'error')
+    expect(within(failed).getByText('Ошибка')).toBeInTheDocument()
+    expect(within(failed).getByText('Файлы раздачи не найдены: /x')).toBeInTheDocument()
+    // it is not counted anywhere as a download
+    expect(screen.getByText(/Загружается:/).textContent).toContain('Загружается: 1')
+  })
+
+  it('the «Загружаются» filter keeps the downloads only; «Ошибка» still finds a failed watched film', async () => {
+    const list = [tor({}), watched(), watched({ infoHash: 'c'.repeat(40), title: 'И вспыхнет пламя', status: 'error', error: 'нет места' })]
+    show(list, '/downloads?status=active')
+    await screen.findAllByTestId('torrent-card')
+    expect(sections()).toEqual(['Загрузки'])
+    expect(screen.getAllByTestId('torrent-card')).toHaveLength(1)
+    expect(screen.queryByText('Голодные игры')).toBeNull()
+  })
+
+  it('«Ошибка» still lists a failed watched film', async () => {
+    show([tor({}), watched({ status: 'error', error: 'нет места' })], '/downloads?status=error')
+    await screen.findAllByTestId('torrent-card')
+    expect(sections()).toEqual(['Смотрят сейчас'])
+  })
+
+  it('the same torrent kept with «На сервер» (mode stream → download) moves to «Загрузки» and counts as a download', async () => {
+    show([watched()])
+    await screen.findAllByTestId('torrent-card')
+    expect(sections()).toEqual(['Смотрят сейчас'])
+    expect(screen.queryByText(/Загружается:/)).toBeNull()
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [watched({ mode: 'download' })] }))
+    expect(sections()).toEqual(['Загрузки'])
+    expect(within(sectionOf('Загрузки')).getByText('Голодные игры')).toBeInTheDocument()
+    expect(screen.getByText(/Загружается: 1/)).toBeInTheDocument()
+    expect(screen.queryByText(/Смотрят сейчас/)).toBeNull()
   })
 })

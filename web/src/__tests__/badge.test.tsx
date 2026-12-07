@@ -1,6 +1,6 @@
 // The admins' downloads count beside the navigation (navBadges).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, render, renderHook, waitFor } from '@testing-library/react'
 
 type Ev = { type: string; data: unknown }
 let emit: ((e: Ev) => void) | null = null
@@ -75,6 +75,14 @@ describe('progressOf', () => {
     expect(progressOf({ not: 'a list' })).toBeNull()
   })
 
+  it('skips a row whose bytes are no number (a missing done is no NaN, nothing left is null)', () => {
+    expect(progressOf([d({ done: undefined })])).toBeNull()
+    expect(progressOf([d({ size: undefined, done: 1 })])).toBeNull()
+    expect(progressOf([d({ done: Number.NaN })])).toBeNull()
+    // the others still count
+    expect(progressOf([d({ done: undefined }), d({ done: 5 * GB })])).toBeCloseTo(0.5)
+  })
+
   it('stays within 0..1 whatever a row reports', () => {
     expect(progressOf([d({ done: 99 * GB })])).toBe(1)
     expect(progressOf([d({ done: -5 })])).toBe(0)
@@ -97,11 +105,78 @@ describe('useDownloadsProgress', () => {
     expect(result.current).toBeNull()
   })
 
-  it('a failed first read is null, an event that came first is not overwritten by a late answer', async () => {
+  it('a failed first read is null, and a later event still counts', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } })))
     const { result } = renderHook(() => useDownloadsProgress())
     await waitFor(() => expect(result.current).toBeNull())
     act(() => emit!({ type: 'addon.torrents.admin.progress', data: [d({ done: 5 * GB })] }))
     expect(result.current).toBeCloseTo(0.5)
+  })
+
+  it('an event that came before the first answer is not overwritten by it', async () => {
+    let answer: (r: Response) => void = () => {}
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))))
+    const { result } = renderHook(() => ({ count: useActiveDownloads(), progress: useDownloadsProgress() }))
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [d({ done: 5 * GB })] }))
+    expect(result.current).toEqual({ count: 1, progress: 0.5 })
+    await act(async () => answer(json([d({ done: 1 * GB }), d({ done: 1 * GB })])))
+    expect(result.current).toEqual({ count: 1, progress: 0.5 })
+  })
+
+  it('the same torrent kept on the server (mode stream → download) starts to count, and to be measured', async () => {
+    const x = d({ infoHash: 'same', mode: 'stream', size: 40 * GB, done: 4 * GB })
+    vi.stubGlobal('fetch', vi.fn(async () => json([x])))
+    const { result } = renderHook(() => ({ count: useActiveDownloads(), progress: useDownloadsProgress() }))
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+    expect(result.current).toEqual({ count: 0, progress: null })
+    act(() => emit!({ type: 'addon.torrents.admin.progress', data: [{ ...x, mode: 'download' }] }))
+    expect(result.current.count).toBe(1)
+    expect(result.current.progress).toBeCloseTo(0.1)
+  })
+})
+
+// the count and its ring are one list, read once
+describe('the badge and its ring share one store', () => {
+  // as the core draws them: the badge shows at a count over 0, and only then its glyph asks for the progress
+  function Badge({ log }: { log: (number | null)[] }) {
+    return useActiveDownloads() > 0 ? <Ring log={log} /> : null
+  }
+  function Ring({ log }: { log: (number | null)[] }) {
+    log.push(useDownloadsProgress())
+    return null
+  }
+
+  it('asks for the list once, however many hooks listen', async () => {
+    const f = vi.fn(async () => json([d({ done: 3 * GB })]))
+    vi.stubGlobal('fetch', f)
+    // the badge (the count) and its ring (the progress) are two components of the core
+    const { result } = renderHook(() => ({ count: useActiveDownloads(), progress: useDownloadsProgress() }))
+    renderHook(() => useDownloadsProgress())
+    await waitFor(() => expect(result.current.count).toBe(1))
+    expect(f).toHaveBeenCalledTimes(1)
+  })
+
+  it('the ring is there from its first render: the badge never shows with the plain glyph first', async () => {
+    const f = vi.fn(async () => json([d({ done: 3 * GB }), d({ done: 1 * GB })]))
+    vi.stubGlobal('fetch', f)
+    const log: (number | null)[] = []
+    render(<Badge log={log} />)
+    await waitFor(() => expect(log.length).toBeGreaterThan(0))
+    expect(log[0]).toBeCloseTo(0.2)
+    expect(log.filter((p) => p === null)).toEqual([])
+    expect(f).toHaveBeenCalledTimes(1)
+  })
+
+  it('empties when the last hook goes, so a later mount reads a fresh answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json([d({ done: 3 * GB })])))
+    const first = renderHook(() => useActiveDownloads())
+    await waitFor(() => expect(first.result.current).toBe(1))
+    first.unmount()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } })))
+    const second = renderHook(() => useActiveDownloads())
+    // nothing of the old list shows meanwhile, and a failed read is quietly 0
+    expect(second.result.current).toBe(0)
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+    expect(second.result.current).toBe(0)
   })
 })
