@@ -40,6 +40,9 @@ const partly: SeriesRest = {
 }
 // nothing held: 1 and 2 fully aired (packs), 3 still airing (episode by episode, as the server queues it)
 const nothing: SeriesRest = { seasons: [season(1, { pack: true }), season(2, { pack: true }), season(3, { aired: 8, missing: range(1, 8) })], quality: '1080p', qualityFrom: 'default' }
+// every aired episode is in the library
+const allHeld: SeriesRest = { seasons: [season(1, { have: 10, status: 'have', missing: [] }), season(2, { aired: 8, have: 8, status: 'have', missing: [] })], quality: '720p', qualityFrom: 'library' }
+// what is not held is downloading: nothing left to choose, but not all is held
 const everything: SeriesRest = { seasons: [season(1, { have: 10, status: 'have', missing: [] }), season(2, { have: 4, pending: 6, status: 'downloading', missing: [] })], quality: '720p', qualityFrom: 'library' }
 
 const queued = (over: Partial<RestResult> = {}): RestResult => ({ queued: [{ season: 2, episodes: [8, 9, 10] }, { season: 3 }], skipped: [], inFlight: [], later: 0, ...over })
@@ -154,7 +157,7 @@ describe('«Всё недостающее»', () => {
   })
 
   it('everything held: «Всё уже скачано», disabled, no mode switch', async () => {
-    rest = everything
+    rest = allHeld
     const { calls, sheet } = await open(adult)
     expect(await within(sheet).findByRole('button', { name: 'Всё уже скачано' })).toBeDisabled()
     expect(within(sheet).queryByRole('radio', { name: 'Всё недостающее' })).not.toBeInTheDocument()
@@ -162,10 +165,35 @@ describe('«Всё недостающее»', () => {
     expect(restPosts(calls)).toEqual([])
   })
 
+  it('the rest only downloading: «Остальное уже качается», not «Всё уже скачано»', async () => {
+    rest = everything
+    const { calls, sheet } = await open(adult)
+    expect(await within(sheet).findByRole('button', { name: 'Остальное уже качается' })).toBeDisabled()
+    expect(within(sheet).queryByRole('button', { name: 'Всё уже скачано' })).not.toBeInTheDocument()
+    expect(within(sheet).queryByRole('radio', { name: 'Всё недостающее' })).not.toBeInTheDocument()
+    expect(restPosts(calls)).toEqual([])
+  })
+
   it('«Выбрать раздачу…» is disabled with a hint to choose one season', async () => {
     const { sheet } = await open(adult)
     expect(await within(sheet).findByRole('button', { name: 'Выбрать раздачу…' })).toBeDisabled()
     expect(within(sheet).getByText(/переключитесь на «Выбрать сезоны» и оставьте отмеченным один/)).toBeInTheDocument()
+  })
+
+  // the sheet's body scrolls on a phone: the hint, last of it, was cut by the fold at 390 px;
+  // it is the season list's own footnote, so it stands right under the rows it is about
+  it('the pick hint is the season list’s footnote, above the quality, in both modes', async () => {
+    const { sheet } = await open(adult)
+    const stands = (hint: HTMLElement) => {
+      expect(hint.closest('section')).toContainElement(row(sheet, 1))
+      expect(hint.compareDocumentPosition(within(sheet).getByText('Качество')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    stands(await within(sheet).findByText(/переключитесь на «Выбрать сезоны» и оставьте отмеченным один/))
+    await userEvent.click(within(sheet).getByRole('radio', { name: 'Выбрать сезоны' }))
+    stands(within(sheet).getByText('Раздачу выбирают для одного сезона: оставьте отмеченным один.'))
+    // exactly one season checked: a release can be chosen, no hint
+    await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Сезон 3' }))
+    expect(within(sheet).queryByText(/Раздачу выбирают для одного сезона/)).not.toBeInTheDocument()
   })
 })
 
@@ -345,6 +373,9 @@ describe('the button’s words fit a phone', () => {
     for (const key of ['rest.go.more', 'rest.go.new'] as const) {
       expect(translate(lang, key, { what: workText(t, big) }).length).toBeLessThanOrEqual(ROOM)
     }
+    for (const key of ['rest.allHave', 'rest.restDownloading', 'rest.choose'] as const) {
+      expect(translate(lang, key).length).toBeLessThanOrEqual(ROOM)
+    }
   })
 })
 
@@ -413,12 +444,15 @@ describe('«Скачать недостающее…» on a library series', () 
     await waitFor(() => expect(calls.some((c) => c.url.includes(`${X}releases`) && new URL(c.url, 'http://x').searchParams.get('season') === '2')).toBe(true))
   })
 
-  it('nothing missing: the sheet says «Всё уже скачано»', async () => {
-    rest = everything
+  it.each([
+    ['everything held', allHeld, 'Всё уже скачано'],
+    ['the rest downloading', everything, 'Остальное уже качается'],
+  ] as const)('nothing left to choose, %s: the button says %s', async (_, seriesRest, button) => {
+    rest = seriesRest
     await library(admin)
     await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
     const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
-    expect(await within(sheet).findByRole('button', { name: 'Всё уже скачано' })).toBeDisabled()
+    expect(await within(sheet).findByRole('button', { name: button })).toBeDisabled()
   })
 
   it('503 «unavailable»: the old season Select over the seasons not on the server', async () => {

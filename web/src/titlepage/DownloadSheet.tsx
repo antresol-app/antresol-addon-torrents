@@ -20,7 +20,7 @@ import { usePinned } from '../pinned/PinnedRelease'
 import { releaseLink, ReleaseTable } from '../shared/ReleaseTable'
 import { useAcquire, type AcquireTarget, type ReleaseChoice } from '../shared/useAcquire'
 import type { FollowResolution, Release, ReleaseSearch } from '../types'
-import { heldAny, selectable, statusText, targetText, useSeriesRest, workOf, workOfSteps, workText } from './rest'
+import { heldAny, restDownloading, selectable, statusText, targetText, useSeriesRest, workOf, workOfSteps, workText } from './rest'
 import styles from './TitlePanels.module.css'
 
 const { Checkbox, GroupedSection, ListRow, SegmentedControl, Select, Sheet } = ui
@@ -200,7 +200,7 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   const onePick = mode === 'pick' && targets.length === 1 ? targets[0]!.season : null
   const goLabel =
     choosable.length === 0
-      ? t('rest.allHave')
+      ? t(rest && restDownloading(rest) ? 'rest.restDownloading' : 'rest.allHave')
       : targets.length === 0
         ? t('rest.choose')
         : t(rest && heldAny(rest) ? 'rest.go.more' : 'rest.go.new', { what: workText(t, workOf(targets)) })
@@ -344,7 +344,8 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
             ]}
           />
         )}
-        <GroupedSection>
+        {/* the pick hint is the list's own footnote: it stays by the rows it is about, above the fold of a phone's scrolling body */}
+        <GroupedSection footer={pickHint || undefined}>
           {rest.seasons.map((s) => {
             const name = t('rest.season', { season: s.season })
             return (
@@ -380,7 +381,7 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
         </GroupedSection>
         {choosable.length > 0 && (
           <GroupedSection>
-            <ListRow label={t('rest.quality')} hint={rest.qualityFrom === 'library' && chosen === rest.quality ? t('rest.libraryQuality') : undefined} stack>
+            <ListRow label={t('rest.quality')} hint={rest.qualityFrom === 'library' && chosen === rest.quality ? t('rest.libraryQuality') : undefined}>
               <SegmentedControl
                 label={t('item.follow.quality.label')}
                 value={chosen}
@@ -393,7 +394,6 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
             </ListRow>
           </GroupedSection>
         )}
-        {pickHint && <p className={styles.acquireNote}>{pickHint}</p>}
         {restNote && (
           <p ref={reveal} className={styles.acquireNote} role="status">
             {restNote}

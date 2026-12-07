@@ -168,8 +168,9 @@ export function PinnedPanel({ kind, tmdbId, name, poster }: { kind: TitleKind; t
 /**
  * «Скачать недостающее…» on a library series (adults, as «Скачать» off the
  * library): the sheet asks x/series/{id}/rest when it opens (never on a
- * page view) and says «Всё уже скачано» when nothing is missing; when the
- * server cannot tell, the old season Select over the seasons not on disk.
+ * page view) and says «Всё уже скачано» when nothing is missing («Остальное
+ * уже качается» while the rest downloads); when the server cannot tell, the
+ * old season Select over the seasons not on disk.
  */
 export function LibraryRest({ item, tmdbId }: { item: ItemDetail; tmdbId: number }) {
   const t = useT()

@@ -45,6 +45,9 @@ export const selectable = (s: RestSeason) => s.status === 'partial' || s.status 
 /** Anything of the series is held or downloading: «Докачать», else «Скачать». */
 export const heldAny = (r: SeriesRest) => r.seasons.some((s) => s.have + s.pending > 0)
 
+/** Some season of the series is downloading now: with nothing left to choose, the rest is on its way, not all held. */
+export const restDownloading = (r: SeriesRest) => r.seasons.some((s) => s.status === 'downloading')
+
 /** What the POST queues for `seasons`: a pack season as one, the others' missing episodes one by one (the server's rule, `pack`). */
 export function workOf(seasons: RestSeason[]): { episodes: number; seasons: number } {
   let episodes = 0
