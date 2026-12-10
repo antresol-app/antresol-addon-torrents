@@ -12,7 +12,7 @@
   "author": "Antresol",
   "homepage": "",
   "contract": 1,
-  "minCore": "0.8.42",
+  "minCore": "0.8.51",
   "platforms": {},
   "access": "adults",
   "helpers": [
@@ -48,6 +48,7 @@
     "files.stop",
     "files.detach",
     "files.attach",
+    "files.release",
     "library.pending",
     "disk.usage",
     "requests.open",

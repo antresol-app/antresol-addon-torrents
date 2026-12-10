@@ -196,6 +196,9 @@ func main() {
 			Engine:  svc.Engine,
 			Remove:  func(ctx context.Context, ih string) error { return svc.Acq.Remove(ctx, ih, false) },
 			Changed: pusher.Changed,
+			// the media optimizer's «Отпустить»: as «Отпустить сейчас»
+			Release: svc.Acq.ReleaseNow,
+			Push:    pusher.PushNow,
 		}).Register(hooks)
 		// «Переезд»: what the old services have that does not move, for
 		// the core's screen (its runs, routes and reports are the addon's)

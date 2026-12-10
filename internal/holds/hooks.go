@@ -35,6 +35,12 @@ type Hooks struct {
 	// Changed (optional) is told after a hook changed a download (the
 	// Pusher's Changed).
 	Changed func()
+	// Release (optional) lets a torrent go as «Отпустить сейчас» does
+	// (acquire.Service.ReleaseNow); without it files.release is not
+	// answered. Push (optional) pushes the holds at once (the Pusher's
+	// PushNow), so the core sees them gone when files.release answers.
+	Release func(ctx context.Context, ih string) error
+	Push    func(ctx context.Context) error
 	Log     *slog.Logger
 
 	mu      sync.Mutex
@@ -66,7 +72,8 @@ type moveBody struct {
 	Renamed bool     `json:"renamed"`
 }
 
-// Register handles the six files.* hooks on m.
+// Register handles the six files.* hooks of a file operation on m, and
+// files.release when Release is set.
 func (h *Hooks) Register(m *addonkit.HookMux) {
 	m.Handle("files.plan", h.plan)
 	m.Handle("files.pause", h.pause)
@@ -74,6 +81,9 @@ func (h *Hooks) Register(m *addonkit.HookMux) {
 	m.Handle("files.stop", h.stop)
 	m.Handle("files.detach", h.detach)
 	m.Handle("files.attach", h.attach)
+	if h.Release != nil {
+		m.Handle("files.release", h.release)
+	}
 }
 
 func (h *Hooks) log() *slog.Logger {

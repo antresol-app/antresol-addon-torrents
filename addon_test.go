@@ -52,7 +52,7 @@ func TestManifest(t *testing.T) {
 	// hooks (trackinghooks.Names)
 	perms := []string{"library.read", "library.write", "files.holds", "metadata", "images", "users.read", "events", "play", "notify", "requests",
 		"tracking", "voiceover"}
-	hooks := append([]string{"files.plan", "files.pause", "files.resume", "files.stop", "files.detach", "files.attach",
+	hooks := append([]string{"files.plan", "files.pause", "files.resume", "files.stop", "files.detach", "files.attach", "files.release",
 		"library.pending", "disk.usage", "requests.open", "requests.title", "requests.search"}, trackinghooks.Names...)
 	// «Переезд»'s leftovers for the core's screen, and 0.4.0; the
 	// music import stays fenced: no imports permission, no import.* hook
