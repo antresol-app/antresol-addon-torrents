@@ -16,7 +16,16 @@ const (
 	ImportProgress  = "import.progress"  // data: a library import's progress ({jobId, status, progress}); admins only
 	RequestChanged  = "request.changed"  // data: a kid's request was made or decided ({id, userId}): the kid and admins reload
 	AddonsChanged   = "addons.changed"   // data: an addon's status changed ({id, status}): the app loads its addons' web parts again; never to kids
+	SendtoOffered   = "sendto.offered"   // data: Sendto: a place was sent to the TV («Продолжить на TV»); only that TV's sessions
+	SendtoCleared   = "sendto.cleared"   // data: Sendto: the TV's offer was accepted, declined or replaced; only that TV's sessions
 )
+
+// Sendto is the data of SendtoOffered and SendtoCleared: the TV
+// (auth.DeviceKey of its device) and the offer.
+type Sendto struct {
+	DeviceKey string `json:"deviceKey"`
+	ID        int64  `json:"id"`
+}
 
 // Event is one message. Data is marshalled to JSON by the SSE handler.
 type Event struct {
