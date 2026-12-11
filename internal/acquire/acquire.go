@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	atorrent "github.com/anacrolix/torrent"
 	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/events"
@@ -68,6 +69,20 @@ const (
 	msgTorrentFileVideoOnly = "Торрент-файл можно добавить только к фильму или сериалу, без ссылки на раздачу"
 	msgNotTorrentFile       = "Это не торрент-файл"
 )
+
+// ownMagnet: link is empty or the magnet of infohash ih (hex), the one
+// link an own .torrent file may come with (AcquireRequest.TorrentFile).
+func ownMagnet(link, ih string) bool {
+	link = strings.TrimSpace(link)
+	if link == "" {
+		return true
+	}
+	if !strings.HasPrefix(strings.ToLower(link), "magnet:") {
+		return false
+	}
+	spec, err := atorrent.TorrentSpecFromMagnetUri(link)
+	return err == nil && strings.EqualFold(spec.InfoHash.HexString(), ih)
+}
 
 // maxOrganizeAttempts bounds automatic organize retries (completion and
 // restarts); an admin can retry by hand after fixing the cause.
@@ -355,8 +370,10 @@ type AcquireRequest struct {
 	ReleaseLink string   `json:"releaseLink,omitempty"` // "" = pick the best
 	// TorrentFile: a .torrent file the asker has (a browser extension
 	// fetched it with the page's sign-in), in place of ReleaseLink: a film
-	// or a series only. The HTTP route sets it from the JSON's "file"
-	// (base64); never decoded from JSON here.
+	// or a series only. ReleaseLink may come with it only as the file's
+	// own magnet (the same infohash), which an addon that predates the
+	// file uses instead of searching; the file wins. The HTTP route sets
+	// it from the JSON's "file" (base64); never decoded from JSON here.
 	TorrentFile []byte `json:"-"`
 	SourceID    int64  `json:"sourceId,omitempty"`
 	UserID      int64  `json:"-"`
@@ -1181,8 +1198,15 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 	if req.Mode != ModeStream && req.Mode != ModeDownload {
 		return AcquireResult{}, uerr(ErrInvalid, "Выберите: смотреть сейчас или скачать на сервер")
 	}
-	if req.TorrentFile != nil && (!isVideoKind(req.Kind) || strings.TrimSpace(req.ReleaseLink) != "" || req.Files != nil) {
-		return AcquireResult{}, uerr(ErrInvalid, msgTorrentFileVideoOnly)
+	if req.TorrentFile != nil {
+		ih, _, _, err := torrent.ParseFiles(req.TorrentFile)
+		if err != nil {
+			return AcquireResult{}, wrapErr(ErrInvalid, msgNotTorrentFile, err)
+		}
+		if !isVideoKind(req.Kind) || req.Files != nil || !ownMagnet(req.ReleaseLink, ih) {
+			return AcquireResult{}, uerr(ErrInvalid, msgTorrentFileVideoOnly)
+		}
+		req.ReleaseLink, req.SourceID = "", 0
 	}
 	if req.Mode == ModeDownload && req.Kind == KindSeries && req.Season <= 0 && strings.TrimSpace(req.ReleaseLink) == "" && req.TorrentFile == nil {
 		// a series is downloaded season by season: a whole-series search
@@ -1247,12 +1271,9 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 	var rel json.RawMessage
 	var err error
 	if req.TorrentFile != nil {
-		// the asker's own file: no search, no source; the release is
-		// named by the file
-		_, name, _, perr := torrent.ParseFiles(req.TorrentFile)
-		if perr != nil {
-			return AcquireResult{}, wrapErr(ErrInvalid, msgNotTorrentFile, perr)
-		}
+		// the asker's own file (checked above): no search, no source; the
+		// release is named by the file
+		_, name, _, _ := torrent.ParseFiles(req.TorrentFile)
 		req.preloaded = &cardigann.DownloadResult{Torrent: req.TorrentFile}
 		rel, _ = json.Marshal(map[string]string{"title": name})
 	} else {

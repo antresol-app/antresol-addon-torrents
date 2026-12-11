@@ -9,4 +9,4 @@
 
 ## A .torrent file from the browser
 
-- Adding a film or a series (`x/acquire`) also takes the release as a .torrent file (`"file"`, base64, up to 8 MB) in place of a link: the browser extension fetches it with the tracker page's sign-in and sends it as it is.
+- Adding a film or a series (`x/acquire`) also takes the release as a .torrent file (`"file"`, base64, up to 8 MB) in place of a link: the browser extension fetches it with the tracker page's sign-in and sends it as it is, with the file's own magnet beside it (an older addon downloads that magnet instead of searching for a release of its own); any other link beside a file is refused.

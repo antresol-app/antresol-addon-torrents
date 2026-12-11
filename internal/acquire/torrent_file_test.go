@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
@@ -49,10 +50,22 @@ func TestAcquireOwnTorrentFile(t *testing.T) {
 		t.Fatalf("no indexer: %v", err)
 	}
 
+	// with its own magnet (what an older addon would use instead): the file
+	e.eng.nextIH = "dddddddddddddddddddddddddddddddddddddddd"
+	own := testMetafile(t, "own", "own.mkv")
+	if _, err := e.svc.Acquire(context.Background(), AcquireRequest{TMDBID: 693134, Kind: KindMovie, Mode: ModeDownload, SourceID: 3,
+		ReleaseLink: "magnet:?xt=urn:btih:" + metafileIH(t, own) + "&dn=own", TorrentFile: own}); err != nil {
+		t.Fatalf("own magnet: %v", err)
+	}
+	if n := len(e.eng.addedData); string(e.eng.addedData[n-1]) != string(own) {
+		t.Fatalf("own magnet: added %q", e.eng.addedData[n-1])
+	}
+
 	for name, req := range map[string]AcquireRequest{
-		"music":       {Kind: KindMusic, Title: "a", Artist: "b", Mode: ModeDownload, TorrentFile: mf},
-		"with a link": {TMDBID: 1, Kind: KindMovie, Mode: ModeDownload, ReleaseLink: "magnet:?xt=urn:btih:x", TorrentFile: mf},
-		"not torrent": {TMDBID: 1, Kind: KindMovie, Mode: ModeDownload, TorrentFile: []byte("<html>sign in</html>")},
+		"music":          {Kind: KindMusic, Title: "a", Artist: "b", Mode: ModeDownload, TorrentFile: mf},
+		"another magnet": {TMDBID: 1, Kind: KindMovie, Mode: ModeDownload, ReleaseLink: "magnet:?xt=urn:btih:" + strings.Repeat("e", 40), TorrentFile: mf},
+		"a page link":    {TMDBID: 1, Kind: KindMovie, Mode: ModeDownload, ReleaseLink: "https://t/x", SourceID: 1, TorrentFile: mf},
+		"not torrent":    {TMDBID: 1, Kind: KindMovie, Mode: ModeDownload, TorrentFile: []byte("<html>sign in</html>")},
 	} {
 		if _, err := e.svc.Acquire(context.Background(), req); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
