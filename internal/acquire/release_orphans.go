@@ -185,7 +185,11 @@ func (s *Service) sweepOrphans(ctx context.Context, apply bool) (OrphanResult, e
 		res.Left++
 		res.LeftBytes += f.size
 	}
-	s.log.Info("leftover torrent copies: the torrents folder looked through", "dir", sc.root, "found", res.Left, "apply", apply)
+	// The hourly pass that finds nothing says nothing: what it removes or
+	// cannot remove is logged by name below.
+	if res.Left > 0 {
+		s.log.Info("leftover torrent copies: the torrents folder looked through", "dir", sc.root, "found", res.Left, "apply", apply)
+	}
 	if !apply || len(found) == 0 {
 		return res, nil
 	}

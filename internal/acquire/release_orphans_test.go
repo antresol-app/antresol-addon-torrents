@@ -1013,6 +1013,20 @@ func TestOrphanPassLogsTheFolder(t *testing.T) {
 	}
 }
 
+// A pass that finds nothing writes nothing: it runs every hour.
+func TestOrphanPassFindingNothingIsSilent(t *testing.T) {
+	f := newOrphanFx(t)
+	buf := f.logs()
+	writeFile(t, filepath.Join(f.e.root, "torrents"), "Only.2012/o.mkv", "the only name")
+	res, err := f.e.svc.sweepOrphans(context.Background(), true)
+	if err != nil || res.Left != 0 || res.Files != 0 {
+		t.Fatalf("result %+v %v", res, err)
+	}
+	if strings.Contains(buf.String(), "leftover torrent copies") {
+		t.Fatalf("a pass that found nothing logged:\n%s", buf.String())
+	}
+}
+
 // The settings page walks nothing: it shows what the last hourly pass left,
 // and nothing before the first one.
 func TestReleasableShowsOnlyWhatThePassStored(t *testing.T) {
