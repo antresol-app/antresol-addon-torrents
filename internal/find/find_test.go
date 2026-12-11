@@ -39,6 +39,8 @@ type fakeAcq struct {
 	gate    chan struct{}
 	relResp indexer.SearchResponse
 	relErr  error
+	// releaseReqs: the release searches asked
+	releaseReqs []acquire.ReleaseRequest
 	// relSettling: whether each release list asked its search not to wait
 	// for the slow sources (indexer.WithSettle)
 	relSettling []bool
@@ -63,6 +65,7 @@ func (f *fakeAcq) DiscoverMedia(_ context.Context, kind, q string) ([]acquire.Ca
 func (f *fakeAcq) Releases(ctx context.Context, req acquire.ReleaseRequest, progress func(indexer.Progress)) (indexer.SearchResponse, error) {
 	f.mu.Lock()
 	f.relSettling = append(f.relSettling, indexer.Settling(ctx))
+	f.releaseReqs = append(f.releaseReqs, req)
 	f.mu.Unlock()
 	if progress != nil {
 		for _, p := range f.steps {

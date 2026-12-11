@@ -28,6 +28,8 @@ export interface ReleaseTableProps {
   aliases?: string[]
   season?: number
   episode?: number
+  /** An anime counting its own seasons: search its season N by the names its releases use. */
+  animeSeason?: number
   /** The release the parent is starting (shows a spinner on its row). */
   busy?: { link: string; mode: 'stream' | 'download' } | null
   /** Movies and series: one action per row, the mode's («Смотреть» or «Загрузить»). Absent: both, as music and books have today. */
@@ -84,6 +86,18 @@ function subsBadge(r: Release): string {
   const langs = (r.subs ?? []).filter((l) => l !== 'sub').map((l) => l.toUpperCase())
   if (langs.length > 0) return tr('comp.release.subs', { langs: langs.join(', ') })
   return r.subs?.length ? tr('comp.release.subsAny') : ''
+}
+
+/**
+ * The library's episodes an anime's release holds (`covers`): «серии 49–59»,
+ * «серия 53», «весь сезон 1»; another season than the first says which. '' when not told.
+ */
+export function coversText(r: Pick<Release, 'covers'>): string {
+  const c = r.covers
+  if (!c) return ''
+  if (!c.episode) return tr('comp.release.coversWhole', { season: c.season })
+  const what = c.episodeEnd && c.episodeEnd > c.episode ? tr('comp.release.covers', { from: c.episode, to: c.episodeEnd }) : tr('comp.release.coversOne', { episode: c.episode })
+  return c.season === 1 ? what : tr('comp.release.coversIn', { season: c.season, what })
 }
 
 /** Video rows: quality, then audio, then subtitles (the music and book rows keep tags()). */
@@ -192,6 +206,11 @@ function Row({ r, busy, onPick, video, mode, onPickTracks, tracksOnly, readOnly,
               {r.studios[0]}
             </Badge>
           ) : null}
+          {video && r.covers && (
+            <Badge tone="strong" title={t('comp.release.coversTitle')}>
+              <BadgeLabel text={coversText(r)} />
+            </Badge>
+          )}
           {(video ? videoTags(r) : tags(r)).map((tag) => (
             <Badge key={tag}>
               <BadgeLabel text={tag} />
@@ -251,7 +270,7 @@ function Row({ r, busy, onPick, video, mode, onPickTracks, tracksOnly, readOnly,
   )
 }
 
-export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases, season, episode, busy, mode, best, onPick, onPickTracks, tracksOnly, admin = false, pin }: ReleaseTableProps) {
+export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases, season, episode, animeSeason, busy, mode, best, onPick, onPickTracks, tracksOnly, admin = false, pin }: ReleaseTableProps) {
   const t = useT()
   const video = isVideo(kind)
   const [state, setState] = useState<State>({ status: 'loading' })
@@ -263,7 +282,7 @@ export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases
   useEffect(() => {
     const ac = new AbortController()
     setState({ status: 'loading' })
-    const q = video ? { kind, tmdbId, season, episode } : { kind, extId, title, artist, year: year || undefined, alias: aliasKey ? aliasKey.split('\n') : undefined }
+    const q = video ? { kind, tmdbId, season, episode, animeSeason } : { kind, extId, title, artist, year: year || undefined, alias: aliasKey ? aliasKey.split('\n') : undefined }
     // the list grows as each source answers (a slow one may hang until its timeout)
     streamReleases(q, (p) => setState({ status: 'ready', data: p, pending: p.pending }), ac.signal).then(
       (data) => setState({ status: 'ready', data, pending: [] }),
@@ -272,7 +291,7 @@ export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases
       },
     )
     return () => ac.abort()
-  }, [video, tmdbId, kind, extId, title, artist, year, aliasKey, season, episode, attempt])
+  }, [video, tmdbId, kind, extId, title, artist, year, aliasKey, season, episode, animeSeason, attempt])
 
   // the server's own pick never waited for the search: shown in every state
   const bestRow = best && (

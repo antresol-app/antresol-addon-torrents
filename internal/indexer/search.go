@@ -51,6 +51,11 @@ type SearchRequest struct {
 	// enough seeders to start).
 	SubLangs []string `json:"subLangs,omitempty"`
 	Stream   bool     `json:"stream,omitempty"`
+	// Queries (optional): the queries sent to every source as they are
+	// (an anime's season by the names its releases use: «Show 3rd
+	// Season», «Show S3»), at most maxExplicitQueries, instead of Text and
+	// AltTitles (which still decide the title match) and no season suffix.
+	Queries []string `json:"queries,omitempty"`
 }
 
 // ScoredRelease is a found release with its score.
@@ -79,6 +84,17 @@ type ScoredRelease struct {
 	// Tracks: the audio tracks the name and the page named (scored by
 	// extrasScore; 0 = unknown)
 	Tracks tracksInfo
+	// Covers: the TMDB episodes of an anime's release that counts its own
+	// seasons (set by the search's caller; nil: not told)
+	Covers *Covers
+}
+
+// Covers is a run of TMDB episodes, Episode..EpisodeEnd of Season
+// (Episode 0: the whole season).
+type Covers struct {
+	Season     int `json:"season"`
+	Episode    int `json:"episode,omitempty"`
+	EpisodeEnd int `json:"episodeEnd,omitempty"`
 }
 
 // MarshalJSON uses camelCase names (cardigann.Result has no tags).
@@ -114,11 +130,12 @@ func (r ScoredRelease) MarshalJSON() ([]byte, error) {
 		Lang        string    `json:"lang,omitempty"`
 		AudioFormat string    `json:"audioFormat,omitempty"`
 		Mismatch    bool      `json:"formatMismatch,omitempty"`
+		Covers      *Covers   `json:"covers,omitempty"`
 	}{
 		r.Title, r.Details, r.Link, r.Magnet, r.InfoHash, r.Size, r.Seeders, r.Leechers, r.PublishDate,
 		r.DownloadVolumeFactor == 0, r.SourceID, r.SourceName, r.Info.Resolution, r.Info.Source, r.Info.Codec,
 		r.Info.HDR, r.Info.Audio, r.Info.Subs, r.Info.Studios, r.Info.Season, r.Info.Episode, r.Info.EpisodeEnd, r.Info.IsSeasonPack,
-		r.Score, r.Score == Excluded, r.Reasons, r.Direct, r.Lang, r.AudioFormat, r.FormatMismatch,
+		r.Score, r.Score == Excluded, r.Reasons, r.Direct, r.Lang, r.AudioFormat, r.FormatMismatch, r.Covers,
 	})
 }
 
@@ -172,6 +189,9 @@ type SearchResponse struct {
 }
 
 const maxQueries = 3
+
+// maxExplicitQueries bounds SearchRequest.Queries.
+const maxExplicitQueries = 6
 
 // PendingSource: a source a search still waits for.
 type PendingSource struct {
@@ -655,6 +675,16 @@ func sharedPages(out []found) map[string]bool {
 func searchQueries(q SearchRequest) []string {
 	var out []string
 	seen := map[string]bool{}
+	if len(q.Queries) > 0 {
+		for _, t := range q.Queries {
+			t = strings.TrimSpace(t)
+			if k := strings.ToLower(t); t != "" && !seen[k] && len(out) < maxExplicitQueries {
+				seen[k] = true
+				out = append(out, t)
+			}
+		}
+		return out
+	}
 	for _, t := range append([]string{q.Text}, q.AltTitles...) {
 		t = strings.TrimSpace(t)
 		k := foldTitle(t)
@@ -729,7 +759,7 @@ func (m *Manager) searchSource(ctx context.Context, s Source, q SearchRequest, q
 	if q.VoiceOvers && len(cats) > 0 {
 		cats = append(cats[:len(cats):len(cats)], 3000)
 	}
-	if def, err := m.cat.Definition(s.DefinitionID); err == nil && q.Season > 0 && !isRussian(def.Language) {
+	if def, err := m.cat.Definition(s.DefinitionID); err == nil && q.Season > 0 && len(q.Queries) == 0 && !isRussian(def.Language) {
 		suffixed := make([]string, len(queries))
 		for i, kw := range queries {
 			suffixed[i] = fmt.Sprintf("%s S%02d", kw, q.Season)

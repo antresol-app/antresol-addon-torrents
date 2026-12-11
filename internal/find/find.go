@@ -34,11 +34,25 @@ type Acquire interface {
 // Service is Acquire over the addon's acquire.Service.
 type Service struct{ *acquire.Service }
 
+// An anime with seasons of its own has each release tagged with the TMDB
+// episodes it holds (acquire.Service.AnimeTagger), in every answer.
 func (s Service) Releases(ctx context.Context, req acquire.ReleaseRequest, progress func(indexer.Progress)) (indexer.SearchResponse, error) {
+	tag := s.AnimeTagger(ctx, req)
 	if progress != nil {
+		if tag != nil {
+			send := progress
+			progress = func(p indexer.Progress) {
+				tag(&p.SearchResponse)
+				send(p)
+			}
+		}
 		ctx = indexer.WithProgress(ctx, progress)
 	}
-	return s.Service.Releases(ctx, req)
+	resp, err := s.Service.Releases(ctx, req)
+	if err == nil && tag != nil {
+		tag(&resp)
+	}
+	return resp, err
 }
 
 // Deps are what the routes need.
@@ -53,6 +67,9 @@ type Deps struct {
 	Approve func(ctx context.Context, a addonkit.ApproveRequest) (int, error)
 	// Added (optional): a download was added (the holds go out at once).
 	Added func()
+	// AnimeSeasons (optional) lists an anime's own seasons
+	// (acquire.Service.AnimeSeasons); without it the route answers none.
+	AnimeSeasons func(ctx context.Context, tmdbID int) []acquire.AnimeSeason
 	// SeriesRest (optional) is the state of a series' rest (acquire.Service's
 	// SeriesRest with the pins' and follows' extras); without it the route
 	// is not served.
@@ -69,6 +86,7 @@ func Register(mux *http.ServeMux, d Deps) {
 	h := &handlers{d}
 	mux.Handle("GET /api/discover", httpx.Adults(http.HandlerFunc(h.discover)))
 	mux.Handle("GET /api/releases", httpx.Adults(http.HandlerFunc(h.releases)))
+	mux.Handle("GET /api/series/{tmdbId}/anime-seasons", httpx.Adults(http.HandlerFunc(h.animeSeasons)))
 	mux.Handle("POST /api/acquire", httpx.Adults(http.HandlerFunc(h.acquire)))
 	mux.Handle("GET /api/acquire/progress", httpx.Adults(http.HandlerFunc(h.titleProgress)))
 	mux.Handle("GET /api/acquire/progress/batch", httpx.Adults(http.HandlerFunc(h.titlesProgress)))

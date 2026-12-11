@@ -14,12 +14,12 @@
 // library series (`onDisk`) it offers only the seasons not on the server.
 import { ApiError, core, Icon, ui, useUser, type ItemDetail } from '@antresol/addon-sdk'
 import { useEffect, useRef, useState } from 'react'
-import { cancelTitleDownload, pinRelease, queueSeriesRest, streamReleases } from '../api'
+import { cancelTitleDownload, getAnimeSeasons, pinRelease, queueSeriesRest, streamReleases } from '../api'
 import { useT } from '../i18n'
 import { usePinned } from '../pinned/PinnedRelease'
 import { releaseLink, ReleaseTable } from '../shared/ReleaseTable'
 import { useAcquire, type AcquireTarget, type ReleaseChoice } from '../shared/useAcquire'
-import type { FollowResolution, Release, ReleaseSearch } from '../types'
+import type { AnimeSeason, FollowResolution, Release, ReleaseSearch } from '../types'
 import { heldAny, restDownloading, selectable, statusText, targetText, useSeriesRest, workOf, workOfSteps, workText } from './rest'
 import styles from './TitlePanels.module.css'
 
@@ -138,6 +138,20 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   const [pinning, setPinning] = useState('')
   const [pinError, setPinError] = useState('')
   const pinned = usePinned(kind, tmdbId)
+  // an anime whose releases count their own seasons: those seasons ([] for any other title)
+  const [animeSeasons, setAnimeSeasons] = useState<AnimeSeason[]>([])
+  // the release table's anime season: 0 «Все сезоны», n its season n
+  const [anime, setAnime] = useState(0)
+  useEffect(() => {
+    if (!series) return
+    const ac = new AbortController()
+    getAnimeSeasons(tmdbId, ac.signal).then(
+      (ss) => !ac.signal.aborted && setAnimeSeasons(ss),
+      () => undefined, // no seasons of its own: the table as for any series
+    )
+    return () => ac.abort()
+  }, [series, tmdbId])
+  const animeOn = series && animeSeasons.length > 0
 
   // the rest's quality (the library's) is preselected once, unless one was picked by hand
   const qualityPicked = useRef(false)
@@ -262,7 +276,9 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   }
   const pick = (r: Release) => {
     setPicked({ link: releaseLink(r), mode: 'download' })
-    void run(seasonTarget, 'download', { releaseLink: releaseLink(r), sourceId: r.sourceId, replace })
+    // an anime's release goes to the library's season it holds
+    const pickTarget = animeOn && r.covers ? { ...target, season: r.covers.season } : seasonTarget
+    void run(pickTarget, 'download', { releaseLink: releaseLink(r), sourceId: r.sourceId, replace })
       .then(begun)
       .finally(() => setPicked(null))
   }
@@ -292,6 +308,35 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
       />
     </div>
   )
+
+  const animePicker = animeOn && (
+    <div className={styles.episodePick}>
+      <Select
+        showLabel
+        label={t('anime.season.label')}
+        value={String(anime)}
+        options={[
+          { value: '0', label: t('anime.season.all') },
+          ...animeSeasons.map((s) => ({ value: String(s.season), label: t('anime.season.option', { season: s.season, from: s.from[1], to: s.to[1] }) })),
+        ]}
+        onChange={(v) => {
+          setAnime(Number(v))
+          reset()
+        }}
+      />
+    </div>
+  )
+  const releasesHeading = !series
+    ? year
+      ? ` (${year})`
+      : ''
+    : animeOn
+      ? anime > 0
+        ? t('item.releasesSeason', { season: anime })
+        : t('item.releasesAllSeasons')
+      : all
+        ? t('item.releasesAllSeasons')
+        : t('item.releasesSeason', { season: current })
 
   if (step === 'done') {
     return (
@@ -448,14 +493,15 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
   }
   return (
     <Sheet
-      title={t('search.releasesTitle', { title: `${title}${series ? (all ? t('item.releasesAllSeasons') : t('item.releasesSeason', { season: current })) : year ? ` (${year})` : ''}` })}
-      message={replace ? t('item.download.replaceHint') : t('search.pickHint.video')}
+      title={t('search.releasesTitle', { title: `${title}${releasesHeading}` })}
+      message={replace ? t('item.download.replaceHint') : animeOn ? `${t('search.pickHint.video')} ${t('anime.season.hint')}` : t('search.pickHint.video')}
       role="dialog"
       size="large"
       dismissOnOutside
       onCancel={onClose}
     >
       {replace && seasonPicker}
+      {animePicker}
       {(state.status === 'error' || cancelError || pinError) && (
         <p className={styles.acquireError} role="alert">
           {cancelError || pinError || (state.status === 'error' && state.message)}
@@ -465,9 +511,10 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
         <ReleaseTable
           tmdbId={tmdbId}
           kind={kind}
-          season={series && !all ? current : undefined}
+          season={series && !all && !animeOn ? current : undefined}
+          animeSeason={animeOn && anime > 0 ? anime : undefined}
           mode="download"
-          best={{ label: all ? t('item.bestEachSeason') : t('item.bestRelease'), run: downloadBest, busy: busy === 'download' && !picked }}
+          best={animeOn && anime > 0 ? undefined : { label: all ? t('item.bestEachSeason') : t('item.bestRelease'), run: downloadBest, busy: busy === 'download' && !picked }}
           busy={picked}
           onPick={pick}
           admin={Boolean(user?.isAdmin)}

@@ -16,3 +16,4 @@ internal/acquire/voiceovers.go: звуковые дорожки  # words matched
 internal/acquire/voiceovers.go: дорожк  # words matched in release names of voice-over releases (parser data)
 internal/acquire/voiceovers.go: озвучк  # words matched in release names of voice-over releases (parser data)
 internal/organize/seasons.go: (?i)^(?:season|сезон)[\s._-]*(\d{1,2})$  # season-folder regex matched in release folder names (parser data)
+internal/animeseason/loader.go  # regexes matched in TMDB episode group names (parser data, never shown)

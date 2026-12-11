@@ -234,7 +234,7 @@ func main() {
 			// follows too (GET /api/series/{tmdbId}/rest)
 			restExtras := svc.RestExtras()
 			fd := find.Deps{Acquire: find.Service{Service: svc.Acq}, Languages: profiles.Languages,
-				Approve: core.ApproveRequests, Added: pusher.Changed,
+				Approve: core.ApproveRequests, Added: pusher.Changed, AnimeSeasons: svc.Acq.AnimeSeasons,
 				SeriesRest: func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error) {
 					return svc.Acq.SeriesRest(ctx, tmdbID, restExtras)
 				}}

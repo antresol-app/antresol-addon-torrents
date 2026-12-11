@@ -5,6 +5,7 @@
 import { addonApi, ApiError } from '@antresol/addon-sdk'
 import { tr } from './i18n'
 import type {
+  AnimeSeason,
   AcquireRequest,
   AcquireResult,
   AdminSettings,
@@ -140,6 +141,8 @@ export interface ReleasesQuery {
   alias?: string[]
   season?: number
   episode?: number
+  /** An anime counting its own seasons: search its season N by the names its releases use. */
+  animeSeason?: number
 }
 export const getReleases = (rq: ReleasesQuery, signal?: AbortSignal) => api.get<ReleaseSearch>(`releases${qs({ ...rq })}`, signal)
 
@@ -170,6 +173,9 @@ export async function streamReleases(rq: ReleasesQuery, onProgress: (p: ReleaseP
 
 /** «Смотреть сейчас» / «На сервер»: the server picks the release unless the request names one. */
 export const acquire = (req: AcquireRequest, signal?: AbortSignal) => api.post<AcquireResult>('acquire', req, signal)
+/** The seasons of an anime as its releases count them, when the library's episode list counts them otherwise ([] for any other title). */
+export const getAnimeSeasons = async (tmdbId: number, signal?: AbortSignal): Promise<AnimeSeason[]> =>
+  (await api.get<{ seasons: AnimeSeason[] }>(`series/${tmdbId}/anime-seasons`, signal)).seasons ?? []
 /** What of a series is left to download (adults); 503 with code «unavailable» when TMDB or the library cannot answer. */
 export const getSeriesRest = (tmdbId: number, signal?: AbortSignal) => api.get<SeriesRest>(`series/${tmdbId}/rest`, signal)
 /** Queues the rest of a series («all») or of the seasons named, in one quality (idempotent; a run already searching: `inFlight`). */

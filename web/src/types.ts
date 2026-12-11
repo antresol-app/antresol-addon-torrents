@@ -329,6 +329,17 @@ export interface Release {
   audioFormat?: string
   /** Music: another format than «Формат загрузки» — listed last, never picked by itself. */
   formatMismatch?: boolean
+  /** An anime counting its own seasons: the library's (TMDB's) episodes the release holds (no `episode`: the whole season). */
+  covers?: { season: number; episode?: number; episodeEnd?: number }
+}
+
+/** A season of an anime as its releases count it, with the library's (TMDB's) episodes `from`..`to` ([season, episode]). */
+export interface AnimeSeason {
+  season: number
+  name: string
+  from: [number, number]
+  to: [number, number]
+  episodes: number
 }
 
 /** GET x/releases: the releases of a title, best first. */

@@ -1,10 +1,13 @@
 package acquire
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coretest"
+	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 )
@@ -114,5 +117,81 @@ func TestAnimeSeriesEpisodes(t *testing.T) {
 		if len(got) != 11 || got[0] != [3]int{1, 49, 49} || got[10] != [3]int{1, 59, 59} {
 			t.Errorf("%s: %v", n.folder, got)
 		}
+	}
+}
+
+func TestAnimeQueries(t *testing.T) {
+	d := tmdb.Details{Title: "Монолог фармацевта", OriginalTitle: "薬屋のひとりごと",
+		AltTitles: []string{"Kusuriya no Hitorigoto", "The Apothecary Diaries", "Монолог фармацевта"}}
+	for _, c := range []struct {
+		n    int
+		want string
+	}{
+		{3, `["Kusuriya no Hitorigoto 3rd Season" "Kusuriya no Hitorigoto S3" "Монолог фармацевта" "Kusuriya no Hitorigoto" "The Apothecary Diaries 3rd Season" "The Apothecary Diaries Season 3"]`},
+		{2, `["Kusuriya no Hitorigoto 2nd Season" "Kusuriya no Hitorigoto S2" "Монолог фармацевта" "Kusuriya no Hitorigoto" "The Apothecary Diaries 2nd Season" "The Apothecary Diaries Season 2"]`},
+		{1, `["Kusuriya no Hitorigoto" "The Apothecary Diaries" "Монолог фармацевта"]`},
+	} {
+		if got := fmt.Sprintf("%q", animeQueries(d, c.n)); got != c.want {
+			t.Errorf("season %d:\n got %s\nwant %s", c.n, got, c.want)
+		}
+	}
+	if ordinal(1) != "1st" || ordinal(11) != "11th" || ordinal(22) != "22nd" || ordinal(13) != "13th" {
+		t.Error("ordinal")
+	}
+}
+
+func TestAnimeCovers(t *testing.T) {
+	m := coretest.AnimeMap()
+	for _, c := range []struct {
+		name string
+		n    int
+		want string
+	}{
+		{"Kusuriya no Hitorigoto S03E01-11 1080p", 3, "&{1 49 59}"},
+		{"[Grp] Kusuriya no Hitorigoto S3 - 05 [1080p]", 3, "&{1 53 0}"},
+		{"Kusuriya no Hitorigoto 3rd Season - 05", 0, "&{1 53 0}"},
+		{"Kusuriya no Hitorigoto Season 3 (01-11)", 3, "&{1 49 59}"},
+		{"[Grp] Kusuriya no Hitorigoto 2nd Season [1080p]", 0, "&{1 25 48}"},
+		{"[Grp] Kusuriya no Hitorigoto - 49 [1080p]", 3, "&{1 49 0}"},
+		{"Монолог фармацевта (3 сезон) [2026, WEB-DL 1080p] серии 1-11 из 11", 3, "&{1 49 59}"},
+		{"Kusuriya no Hitorigoto S01 1080p", 0, "&{1 0 0}"},
+		{"Kusuriya no Hitorigoto 1080p", 0, "<nil>"},
+	} {
+		if got := fmt.Sprint(animeCovers(c.name, c.n, m)); got != c.want {
+			t.Errorf("%q: %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// Searching an anime's own season asks with its season and the names its
+// releases use; the answer's releases are tagged with TMDB's episodes.
+func TestReleasesAnimeSeason(t *testing.T) {
+	e := newEnv(t)
+	e.svc.o.Seasons = coretest.AnimeSeasons()
+	req := ReleaseRequest{Kind: KindSeries, TMDBID: coretest.AnimeTMDBID, AnimeSeason: 3}
+	if _, err := e.svc.Releases(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	q := e.idx.requests[0]
+	if q.Season != 3 || len(q.Queries) == 0 || q.Queries[0] != "Shōgun 3rd Season" {
+		t.Fatalf("request %+v", q)
+	}
+	resp := indexer.SearchResponse{Releases: []indexer.ScoredRelease{relx("Shogun S3 - 05 [1080p]", "l", 1, 1)}}
+	e.svc.AnimeTagger(context.Background(), req)(&resp)
+	if c := resp.Releases[0].Covers; c == nil || c.Season != 1 || c.Episode != 53 {
+		t.Fatalf("covers %+v", c)
+	}
+	// a title with no anime seasons: as before, no tags
+	if _, err := e.svc.Releases(context.Background(), ReleaseRequest{Kind: KindSeries, TMDBID: 1405, Season: 2, AnimeSeason: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if q := e.idx.requests[1]; q.Season != 2 || q.Queries != nil {
+		t.Fatalf("non-anime request %+v", q)
+	}
+	if e.svc.AnimeTagger(context.Background(), ReleaseRequest{Kind: KindSeries, TMDBID: 1405}) != nil {
+		t.Fatal("a tagger for a non-anime")
+	}
+	if got := e.svc.AnimeSeasons(context.Background(), coretest.AnimeTMDBID); len(got) != 3 || got[2].From != [2]int{1, 49} || got[2].Episodes != 11 {
+		t.Fatalf("seasons %+v", got)
 	}
 }

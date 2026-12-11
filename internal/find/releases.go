@@ -54,7 +54,7 @@ func (h *handlers) releases(w http.ResponseWriter, r *http.Request) {
 		TMDBID: queryInt(r, "tmdbId"), Kind: q.Get("kind"),
 		Season: queryInt(r, "season"), Episode: queryInt(r, "episode"),
 		ExtID: q.Get("extId"), Title: q.Get("title"), Artist: q.Get("artist"),
-		Year: queryInt(r, "year"), Aliases: q["alias"],
+		Year: queryInt(r, "year"), Aliases: q["alias"], AnimeSeason: queryInt(r, "animeSeason"),
 	}
 	mine := h.myLanguages(r)
 	req.Langs = mine
@@ -158,4 +158,18 @@ func langBadge(l string) string {
 		return strings.ToUpper(l)
 	}
 	return ""
+}
+
+// GET /api/series/{tmdbId}/anime-seasons: {"seasons": [...]}, the seasons
+// of an anime as its releases count them when TMDB lists them otherwise
+// (acquire.AnimeSeason; [] for any other title).
+func (h *handlers) animeSeasons(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("tmdbId"))
+	out := []acquire.AnimeSeason{}
+	if h.AnimeSeasons != nil && id > 0 {
+		if ss := h.AnimeSeasons(r.Context(), id); len(ss) > 0 {
+			out = ss
+		}
+	}
+	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"seasons": out})
 }

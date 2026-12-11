@@ -322,6 +322,10 @@ type ReleaseRequest struct {
 	Aliases         []string // music: other names of the album
 	// Langs: the asking profile's «Языки» (subtitles in them rank higher).
 	Langs []string
+	// AnimeSeason: a series that is an anime with seasons of its own
+	// (AnimeSeasons): search its season n by the names its releases use
+	// (Season is then ignored); 0: as usual.
+	AnimeSeason int
 }
 
 // AcquireRequest starts watching or downloading a title.
@@ -951,6 +955,16 @@ func (s *Service) Releases(ctx context.Context, req ReleaseRequest) (indexer.Sea
 	d, err := s.title(ctx, req.Kind, req.TMDBID)
 	if err != nil {
 		return indexer.SearchResponse{}, err
+	}
+	if req.AnimeSeason > 0 && req.Kind == KindSeries {
+		if m := s.animeMap(ctx, req.Kind, req.TMDBID); m != nil && firstOf(m, req.AnimeSeason) != [2]int{} {
+			// the anime's own season: its releases name it so («S3»,
+			// «3rd Season»), which the score checks against
+			sr := s.titleSearch(ctx, req.Kind, req.TMDBID, d, req.AnimeSeason, 0)
+			sr.Queries = animeQueries(d, req.AnimeSeason)
+			sr.SubLangs = req.Langs
+			return s.search(ctx, sr)
+		}
 	}
 	sr := s.titleSearch(ctx, req.Kind, req.TMDBID, d, req.Season, req.Episode)
 	sr.SubLangs = req.Langs
