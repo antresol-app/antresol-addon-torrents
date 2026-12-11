@@ -2,6 +2,9 @@ package find
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -21,10 +24,25 @@ const approveTimeout = 10 * time.Second
 // of the track step and a download onto a full disk stay admin-only. The
 // owner is the profile (organize's import owner). After an admin's
 // download, the kids' requests of it are approved.
+//
+// A film or a series may come with its own .torrent file in place of a
+// release link: "file", the file as base64 (a browser extension fetched
+// it with the tracker page's sign-in), at most maxTorrentFile decoded.
 func (h *handlers) acquire(w http.ResponseWriter, r *http.Request) {
-	var req acquire.AcquireRequest
-	if !httpx.Decode(w, r, &req) {
+	var in struct {
+		acquire.AcquireRequest
+		File string `json:"file"`
+	}
+	if !decodeAcquire(w, r, &in) {
 		return
+	}
+	req := in.AcquireRequest
+	if in.File != "" {
+		file, ok := torrentFile(w, r, in.File)
+		if !ok {
+			return
+		}
+		req.TorrentFile = file
 	}
 	switch req.Quality {
 	case "", "720p", "1080p", "2160p":
@@ -226,4 +244,46 @@ func (h *handlers) promote(w http.ResponseWriter, r *http.Request) {
 		h.Added() // a stream became a download: its hold
 	}
 	addonkit.WriteJSON(w, http.StatusOK, map[string]string{"status": st})
+}
+
+// maxTorrentFile bounds an own .torrent file (as the pinned route's own
+// file); maxAcquireBody bounds the JSON that carries it as base64.
+const (
+	maxTorrentFile = 8 << 20
+	maxAcquireBody = 12 << 20
+)
+
+// decodeAcquire reads the add's JSON, at most maxAcquireBody bytes (room
+// for a file's base64); false: a 400 is written.
+func decodeAcquire(w http.ResponseWriter, r *http.Request, v any) bool {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxAcquireBody+1))
+	if err == nil && len(body) > maxAcquireBody {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Торрент-файл слишком большой")
+		return false
+	}
+	if err != nil || json.Unmarshal(body, v) != nil {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
+		return false
+	}
+	return true
+}
+
+// torrentFile decodes the add's "file" (base64, padded or not), at most
+// maxTorrentFile bytes; false: a 400 is written. Whether it is a torrent
+// is the service's to say.
+func torrentFile(w http.ResponseWriter, r *http.Request, b64 string) ([]byte, bool) {
+	b64 = strings.TrimSpace(b64)
+	if base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(b64, "="))) > maxTorrentFile {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Торрент-файл слишком большой")
+		return nil, false
+	}
+	file, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		file, err = base64.RawStdEncoding.DecodeString(b64)
+	}
+	if err != nil || len(file) == 0 {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
+		return nil, false
+	}
+	return file, true
 }

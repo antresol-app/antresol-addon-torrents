@@ -7,6 +7,8 @@ import . "github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n
 // of «Следить» / «Хочу посмотреть».
 func init() {
 	Register(EN, map[string]string{
+		// acquire: an own .torrent file (a browser extension's upload)
+		"Торрент-файл можно добавить только к фильму или сериалу, без ссылки на раздачу": "A torrent file can be added only to a film or a series, without a torrent link",
 		// acquire: «Отпустить сейчас» (release.go)
 		"Торрент ещё не загружен":                                                  "The torrent hasn’t finished downloading",
 		"Это просмотр, а не загрузка":                                              "This is a stream, not a download",

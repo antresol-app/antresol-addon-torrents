@@ -63,6 +63,12 @@ const (
 	msgNoMatchSourcesFailed = "Подходящих вариантов не нашлось. Часть источников не ответила — попробуйте позже"
 )
 
+// The refusals of an own .torrent file (AcquireRequest.TorrentFile).
+const (
+	msgTorrentFileVideoOnly = "Торрент-файл можно добавить только к фильму или сериалу, без ссылки на раздачу"
+	msgNotTorrentFile       = "Это не торрент-файл"
+)
+
 // maxOrganizeAttempts bounds automatic organize retries (completion and
 // restarts); an admin can retry by hand after fixing the cause.
 const maxOrganizeAttempts = 3
@@ -347,8 +353,13 @@ type AcquireRequest struct {
 	Episode     int      `json:"episode,omitempty"`
 	Mode        string   `json:"mode"`                  // stream | download
 	ReleaseLink string   `json:"releaseLink,omitempty"` // "" = pick the best
-	SourceID    int64    `json:"sourceId,omitempty"`
-	UserID      int64    `json:"-"`
+	// TorrentFile: a .torrent file the asker has (a browser extension
+	// fetched it with the page's sign-in), in place of ReleaseLink: a film
+	// or a series only. The HTTP route sets it from the JSON's "file"
+	// (base64); never decoded from JSON here.
+	TorrentFile []byte `json:"-"`
+	SourceID    int64  `json:"sourceId,omitempty"`
+	UserID      int64  `json:"-"`
 	// UserUID is UserID's uid (X-Antresol-User uid); "" = the uid
 	// the core lists for UserID now (a request the core just made).
 	UserUID string `json:"-"`
@@ -1170,7 +1181,10 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 	if req.Mode != ModeStream && req.Mode != ModeDownload {
 		return AcquireResult{}, uerr(ErrInvalid, "Выберите: смотреть сейчас или скачать на сервер")
 	}
-	if req.Mode == ModeDownload && req.Kind == KindSeries && req.Season <= 0 && strings.TrimSpace(req.ReleaseLink) == "" {
+	if req.TorrentFile != nil && (!isVideoKind(req.Kind) || strings.TrimSpace(req.ReleaseLink) != "" || req.Files != nil) {
+		return AcquireResult{}, uerr(ErrInvalid, msgTorrentFileVideoOnly)
+	}
+	if req.Mode == ModeDownload && req.Kind == KindSeries && req.Season <= 0 && strings.TrimSpace(req.ReleaseLink) == "" && req.TorrentFile == nil {
 		// a series is downloaded season by season: a whole-series search
 		// picks whatever scores best, often a single episode (an admin may
 		// still pick a complete-series pack by hand)
@@ -1228,9 +1242,24 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 		}
 	}
 	var alts []indexer.ScoredRelease
-	sourceID, link, magnet, rel, details, err := s.pick(ctx, req, sr, &alts, &note)
-	if err != nil {
-		return AcquireResult{}, err
+	var sourceID int64
+	var link, magnet, details string
+	var rel json.RawMessage
+	var err error
+	if req.TorrentFile != nil {
+		// the asker's own file: no search, no source; the release is
+		// named by the file
+		_, name, _, perr := torrent.ParseFiles(req.TorrentFile)
+		if perr != nil {
+			return AcquireResult{}, wrapErr(ErrInvalid, msgNotTorrentFile, perr)
+		}
+		req.preloaded = &cardigann.DownloadResult{Torrent: req.TorrentFile}
+		rel, _ = json.Marshal(map[string]string{"title": name})
+	} else {
+		sourceID, link, magnet, rel, details, err = s.pick(ctx, req, sr, &alts, &note)
+		if err != nil {
+			return AcquireResult{}, err
+		}
 	}
 	if relTitle, ok := directRelease(req, rel); ok && isMediaKind(req.Kind) && magnet == "" {
 		return s.fetchDirect(ctx, req, a.Title, req.Artist, sourceID, link, relTitle)
@@ -1309,7 +1338,7 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 	case magnet != "":
 		h, err = s.o.Engine.AddMagnet(ctx, magnet, opt)
 	default:
-		if s.o.Indexer == nil {
+		if s.o.Indexer == nil && req.preloaded == nil {
 			return AcquireResult{}, uerr(ErrUnavailable, "Источники раздач не настроены")
 		}
 		var res cardigann.DownloadResult
