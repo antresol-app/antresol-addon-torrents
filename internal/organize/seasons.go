@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
+	"github.com/antresol-app/antresol-addon-torrents/internal/dashep"
 )
 
 // FileSeason is the season of a release's file p ("/"-separated): the code
@@ -16,6 +17,9 @@ import (
 func FileSeason(p string) int {
 	if s := release.Parse(path.Base(p)).Season; s > 0 {
 		return s
+	}
+	if s, _, _ := dashep.SeasonEpisodes(p); s > 0 {
+		return s // «Show 3rd Season - 05.mkv»
 	}
 	return FolderSeason(p)
 }
@@ -48,5 +52,11 @@ func FolderSeasons(name string) (lo, hi int) {
 	if fi := release.Parse(name); fi.Episode > 0 && !fi.IsSeasonPack {
 		return 0, 0 // an episode's folder
 	}
-	return release.SeasonRange(name)
+	if lo, hi = release.SeasonRange(name); lo > 0 {
+		return lo, hi
+	}
+	if n, first, last := dashep.SeasonEpisodes(name); n > 0 && (first == 0 || last > first) {
+		return n, n // «[Group] Show 3rd Season [1080p]», «Show S3 [01-11]»
+	}
+	return 0, 0
 }

@@ -90,7 +90,7 @@ func (c scanner) Scan(ctx context.Context, t tracking.Title, eps []tracking.Epis
 		}
 		return []tracking.Source{src(0, 0, *best)}, nil
 	}
-	byEp := EpisodesOf(p.Files, DefaultSeason(eps))
+	byEp := s.Episodes(ctx, t, p.Files, eps)
 	keys := make([][2]int, 0, len(byEp))
 	for k := range byEp {
 		keys = append(keys, k)

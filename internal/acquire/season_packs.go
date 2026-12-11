@@ -14,6 +14,7 @@ import (
 	"time"
 
 	atorrent "github.com/anacrolix/torrent"
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
@@ -46,7 +47,7 @@ func seasonPackRequest(req AcquireRequest) bool {
 // (the whole torrent) unless its files name several seasons; then the
 // files of that season (padding and files of no season left out), or
 // ErrNoFiles when it has none.
-func seasonFiles(entries []torrent.FileEntry, season int) ([]int, error) {
+func seasonFiles(entries []torrent.FileEntry, season int, m *animeseason.Map) ([]int, error) {
 	seasons := map[int]bool{}
 	of := make([]int, len(entries))
 	for i, f := range entries {
@@ -54,6 +55,9 @@ func seasonFiles(entries []torrent.FileEntry, season int) ([]int, error) {
 			continue
 		}
 		if of[i] = organize.FileSeason(f.Path); of[i] > 0 {
+			if t := m.TMDBSeason(of[i]); t > 0 {
+				of[i] = t // an anime's own season, of TMDB's season t
+			}
 			seasons[of[i]] = true
 		}
 	}
@@ -237,7 +241,7 @@ func (s *Service) addSeason(ctx context.Context, req AcquireRequest, a *acquisit
 	if _, ok := s.o.Engine.Get(ih); ok {
 		return s.joinSeason(ctx, ih, *a, req, func() (torrent.Handle, error) { return s.o.Engine.AddTorrentFile(ctx, mf, opt) })
 	}
-	files, perEpisode, err := requestFiles(entries, req)
+	files, perEpisode, err := requestFiles(entries, req, s.animeMap(ctx, req.Kind, req.TMDBID))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -309,7 +313,7 @@ func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, r
 		return s.existingResult(ih), true, nil
 	}
 	if req.Episode > 0 {
-		sel, err := episodeFiles(entriesOf(files), season, req.Episode)
+		sel, err := episodeFiles(entriesOf(files), season, req.Episode, s.animeMap(ctx, req.Kind, req.TMDBID))
 		if err != nil {
 			return AcquireResult{}, false, err
 		}
@@ -325,7 +329,7 @@ func (s *Service) growSeason(ctx context.Context, ih string, want acquisition, r
 		// the files tell no episodes: the season's, as for a season request
 	}
 	var add []int
-	sel, err := seasonFiles(entriesOf(files), season)
+	sel, err := seasonFiles(entriesOf(files), season, s.animeMap(ctx, req.Kind, req.TMDBID))
 	if err != nil {
 		return AcquireResult{}, false, err
 	}

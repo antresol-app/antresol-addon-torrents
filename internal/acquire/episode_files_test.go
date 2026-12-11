@@ -35,7 +35,7 @@ func TestEpisodeFiles(t *testing.T) {
 		{"padding is left out", append(entries("Show S01", "Show.S01E01.mkv", "Show.S01E02.mkv"), torrent.FileEntry{Index: 2, Path: "Show S01/.pad/2.mkv", Padding: true}), 1, 2, "[1]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := episodeFiles(tc.entries, tc.season, tc.episode)
+			got, err := episodeFiles(tc.entries, tc.season, tc.episode, nil)
 			if tc.want == "error" {
 				if !errors.Is(err, ErrNoFiles) {
 					t.Fatalf("got %v, %v: want ErrNoFiles", got, err)
@@ -66,17 +66,17 @@ func TestRequestFiles(t *testing.T) {
 	season := AcquireRequest{Kind: KindSeries, Season: 2, Mode: ModeDownload}
 	episode := season
 	episode.Episode = 2
-	if files, per, err := requestFiles(multi, season); err != nil || per || fmt.Sprint(files) != "[2 3]" {
+	if files, per, err := requestFiles(multi, season, nil); err != nil || per || fmt.Sprint(files) != "[2 3]" {
 		t.Fatalf("season: %v %v %v", files, per, err)
 	}
 	// season folders and bare numbers: the files name no episode, so the
 	// whole season is taken, as for a season request
-	if files, per, err := requestFiles(multi, episode); err != nil || per || fmt.Sprint(files) != "[2 3]" {
+	if files, per, err := requestFiles(multi, episode, nil); err != nil || per || fmt.Sprint(files) != "[2 3]" {
 		t.Fatalf("episode of numbered files: %v %v %v", files, per, err)
 	}
 	// with the episodes in the names, the episode's files only
 	coded := entries("S01/Show.S01E01.mkv", "S01/Show.S01E02.mkv", "S02/Show.S02E01.mkv", "S02/Show.S02E02.mkv")
-	if files, per, err := requestFiles(coded, episode); err != nil || !per || fmt.Sprint(files) != "[3]" {
+	if files, per, err := requestFiles(coded, episode, nil); err != nil || !per || fmt.Sprint(files) != "[3]" {
 		t.Fatalf("episode of coded files: %v %v %v", files, per, err)
 	}
 }

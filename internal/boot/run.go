@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/events"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
@@ -104,6 +105,8 @@ type Services struct {
 	// runCtx is Build's context (main's run context): the finish
 	// callback's background work runs on it.
 	runCtx context.Context
+	// seasons: an anime's own seasons (nil without TMDB), for the pins
+	seasons animeseason.Source
 	// sweep is Pins.SweepStale (tests replace it)
 	sweep func(ctx context.Context, ih string) error
 	kicks *followKicks
@@ -164,6 +167,11 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 	if wd != nil {
 		wdCat = wd
 	}
+	// an anime's own seasons in TMDB's episodes (its group of seasons)
+	var seasons animeseason.Source // a nil interface without TMDB
+	if tm != nil {
+		seasons = &animeseason.Loader{TMDB: tm, Log: slog.Default().With("component", "animeseason")}
+	}
 	roots := info.LibraryRoots
 	acq := acquire.New(acquire.Options{
 		DB: b.DB, Engine: eng, Indexer: sources, Metadata: meta,
@@ -172,6 +180,7 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 		Disk:    &acquire.Disk{Root: c.DownloadDir},
 		FFprobe: info.FFprobe,
 		Bus:     bus,
+		Seasons: seasons,
 
 		TorrentsDir: c.DownloadDir, MoviesDir: roots.Movies, SeriesDir: roots.Series, MusicDir: roots.Music,
 		EbooksDir: roots.Ebooks, AudiobooksDir: roots.Audiobooks, ComicsDir: roots.Comics,
@@ -188,7 +197,7 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 	s := &Services{
 		Engine: eng, Sources: sources, Acq: acq, Bus: bus, Settings: settings, Client: client,
 		Conf: c, Info: info, NoSeed: b.NoSeed, DB: b.DB, StreamCacheBytes: cache, binder: client,
-		runCtx: ctx, Studios: coreStudios,
+		runCtx: ctx, Studios: coreStudios, seasons: seasons,
 	}
 	// the voice-over tracks «Найти озвучку…» places are queued for their
 	// fit at the core just before they are linked, and the sheet reads
@@ -227,7 +236,7 @@ func (s *Services) buildTracking(tm follow.TMDB, client *addonkit.Client) {
 	lib := coreadapt.Library{C: client}
 	track := coreadapt.Tracking{C: client}
 	s.Pins = &pinned.Service{DB: s.DB, Tracking: track, Indexer: pinned.ManagerIndexer(s.Sources), Engine: s.Engine,
-		Library: lib, Imported: s.Acq.Imported, Log: s.log().With("component", "pinned"),
+		Library: lib, Imported: s.Acq.Imported, Log: s.log().With("component", "pinned"), Seasons: s.seasons,
 		Replaced: func(ctx context.Context, oldIH, newIH string) error {
 			err := s.Acq.Rekey(ctx, oldIH, newIH)
 			s.holdsChanged()

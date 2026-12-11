@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/extaudio"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
@@ -57,6 +58,10 @@ type Job struct {
 	// a season pack places only the others (no second copy next to an
 	// existing episode). The torrent still seeds all of them.
 	Have map[[2]int]bool
+	// Seasons (optional): the anime seasons of the title, when its releases
+	// count seasons TMDB does not have (animeseason): a file named «S3 -
+	// 05» is placed as the TMDB episode it is.
+	Seasons *animeseason.Map
 	// Probe (optional) reads a video's duration and an audio track's
 	// stream: a release's audio file of another length than its video
 	// (another cut) is not placed. nil places them unchecked.
@@ -325,6 +330,16 @@ func episodeOf(f File, j Job, videos int) (season, ep, end int) {
 		}
 	}
 	if ep == 0 {
+		if se, first, last := dashep.SeasonEpisodes(base); se > 0 && first > 0 {
+			// «[Group] Show 3rd Season - 05 [1080p]», «Show S3 - 05»
+			season, ep, end = se, first, 0
+			if last > first {
+				end = last
+			}
+			return j.Seasons.Range(season, ep, end)
+		}
+	}
+	if ep == 0 {
 		// «[Group] Show - 08 [1080p]»: the number the pinned release
 		// counted the file by (dashep.DashEpisodes, shared)
 		if first, last := dashep.DashEpisodes(base); first > 0 {
@@ -336,23 +351,28 @@ func episodeOf(f File, j Job, videos int) (season, ep, end int) {
 			ep = n
 		} else if videos == 1 && j.Episode > 0 {
 			season, ep = max(j.Season, 1), j.Episode
+			return season, ep, end // the request's: TMDB's numbering
 		}
 	}
-	return season, ep, end
+	if ep == 0 {
+		return season, ep, end
+	}
+	return j.Seasons.Range(season, ep, end)
 }
 
 // SeriesEpisodes are the episodes plan places the video files paths of a
 // series torrent as (episodeOf; season, episode: the request), each
-// {season, first, last}; a file it cannot tell is left out. What a
+// {season, first, last}; a file it cannot tell is left out; m: the title's
+// anime seasons (nil: none). What a
 // download not organized yet will bring (acquire's Pending).
-func SeriesEpisodes(paths []string, season, episode int) [][3]int {
+func SeriesEpisodes(paths []string, season, episode int, m *animeseason.Map) [][3]int {
 	var videos []File
 	for _, p := range paths {
 		if IsVideo(p) {
 			videos = append(videos, File{Path: p})
 		}
 	}
-	j := Job{Kind: library.KindSeries, Season: season, Episode: episode}
+	j := Job{Kind: library.KindSeries, Season: season, Episode: episode, Seasons: m}
 	var out [][3]int
 	for _, f := range videos {
 		s, ep, end := episodeOf(f, j, len(videos))

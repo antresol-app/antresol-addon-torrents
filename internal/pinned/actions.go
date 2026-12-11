@@ -179,7 +179,7 @@ func (a *Actions) Sync(ctx context.Context, t tracking.Title) error {
 	}
 	var files []int
 	firstSeason := 0
-	for k, idx := range EpisodesOf(p.Files, DefaultSeason(eps)) {
+	for k, idx := range a.Pins.Episodes(ctx, t, p.Files, eps) {
 		if have[k] || future[k] || packs[k[0]] || wholeSeries {
 			continue
 		}
@@ -265,7 +265,7 @@ func (s *Service) Covered(ctx context.Context, tmdbID int64) (map[[2]int]bool, e
 	if err != nil {
 		return nil, err
 	}
-	for k := range EpisodesOf(p.Files, DefaultSeason(eps)) {
+	for k := range s.Episodes(ctx, t, p.Files, eps) {
 		out[k] = true
 	}
 	return out, nil

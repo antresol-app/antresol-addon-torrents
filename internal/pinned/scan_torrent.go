@@ -10,8 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/tracking"
+	"github.com/antresol-app/antresol-addon-torrents/internal/dashep"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 )
 
@@ -92,8 +94,11 @@ func (c *torrentScanner) Scan(ctx context.Context, t tracking.Title, eps []track
 	}
 	q := indexer.SearchRequest{Text: t.Name, Kind: "movie"}
 	today := now.Format(time.DateOnly)
+	am := c.pins.animeMap(ctx, t)
 	if t.Kind != "movie" {
-		q.Kind, q.Season = "series", latestSeason(eps, today)
+		// an anime whose releases count their own seasons: its latest
+		// season as they count it (TMDB's season would refuse them)
+		q.Kind, q.Season = "series", latestAnimeSeason(eps, today, am)
 	}
 	res, err := c.paced(ctx, q)
 	if err != nil {
@@ -134,7 +139,7 @@ func (c *torrentScanner) Scan(ctx context.Context, t tracking.Title, eps []track
 		if len(info.Audio) > 0 {
 			meta.Audio = info.Audio[0]
 		}
-		for _, k := range covered(t, info, eps, q.Season, today) {
+		for _, k := range covered(t, info, eps, q.Season, today, am) {
 			if seen[k] == nil {
 				seen[k] = map[string]bool{}
 			}
@@ -149,13 +154,25 @@ func (c *torrentScanner) Scan(ctx context.Context, t tracking.Title, eps []track
 	if t.Kind == "movie" {
 		out = keepPrev(out, prev, keep)
 	} else {
-		// only one season is searched: the others keep their rows
+		// only one season is searched: the others keep their rows (an
+		// anime's own season searched: the TMDB episodes it holds)
 		given := map[int]bool{q.Season: true}
 		for _, x := range out {
 			given[x.Season] = true
 		}
-		out = keepPrev(out, prev, func(x tracking.Source) bool { return !given[x.Season] || keep(x) })
-		if err := c.suggest(ctx, t, eps, res.Releases, q.Season, today); err != nil && ctx.Err() == nil {
+		searched := func(x tracking.Source) bool { return given[x.Season] }
+		if pk := am.Pack(q.Season); pk != nil {
+			in := map[[2]int]bool{}
+			for _, k := range pk {
+				in[k] = true
+			}
+			for _, x := range out {
+				in[[2]int{x.Season, x.Episode}] = true
+			}
+			searched = func(x tracking.Source) bool { return in[[2]int{x.Season, x.Episode}] }
+		}
+		out = keepPrev(out, prev, func(x tracking.Source) bool { return !searched(x) || keep(x) })
+		if err := c.suggest(ctx, t, eps, res.Releases, q.Season, today, am); err != nil && ctx.Err() == nil {
 			c.pins.log().Warn("pinned: suggestion", "title", t.ID, "err", err)
 		}
 	}
@@ -227,12 +244,16 @@ func latestSeason(eps []tracking.Episode, today string) int {
 // series its SxxEyy range (those the title's list has, when it has any: an
 // anime's absolute numbers past the season are left out), or for a season
 // pack the season's aired episodes (a name with no season is of season);
-// none when it names neither.
-func covered(t tracking.Title, info release.Info, eps []tracking.Episode, season int, today string) [][2]int {
+// none when it names neither. m (nil: none) is the title's anime seasons:
+// a name's season TMDB lacks («S03E01-11», «S3 - 05», a «3rd Season»
+// pack) covers the TMDB episodes that season holds, and with season one
+// of them, a name with no season counts TMDB's absolute numbers («- 49»).
+func covered(t tracking.Title, info release.Info, eps []tracking.Episode, season int, today string, m *animeseason.Map) [][2]int {
 	if t.Kind == "movie" {
 		return [][2]int{{0, 0}}
 	}
-	if info.Season > 0 {
+	named := info.Season > 0
+	if named {
 		season = info.Season
 	}
 	if season <= 0 {
@@ -242,13 +263,30 @@ func covered(t tracking.Title, info release.Info, eps []tracking.Episode, season
 	switch {
 	case info.Episode > 0:
 		listed := listedEpisodes(eps)
-		last := max(info.EpisodeEnd, info.Episode)
-		for e := info.Episode; e <= last && e-info.Episode < 500; e++ {
-			if k := [2]int{season, e}; listed == nil || listed[k] {
+		es := season
+		if ts := m.TMDBSeason(season); !named && ts > 0 {
+			es = ts // «[Group] Show - 49» found for an anime season: TMDB's number
+		}
+		for _, k := range m.Keys(es, info.Episode, max(info.EpisodeEnd, info.Episode)) {
+			if listed == nil || listed[k] {
 				out = append(out, k)
 			}
 		}
 	case info.Season > 0 || info.IsSeasonPack:
+		if pk := m.Pack(season); pk != nil {
+			on := map[[2]int]bool{}
+			for _, e := range eps {
+				if e.Number > 0 && aired(e, today) {
+					on[[2]int{e.Season, e.Number}] = true
+				}
+			}
+			for _, k := range pk {
+				if on[k] {
+					out = append(out, k)
+				}
+			}
+			return out
+		}
 		for _, e := range eps {
 			if e.Season == season && e.Number > 0 && aired(e, today) {
 				out = append(out, [2]int{season, e.Number})
@@ -256,6 +294,26 @@ func covered(t tracking.Title, info release.Info, eps []tracking.Episode, season
 		}
 	}
 	return out
+}
+
+// latestAnimeSeason is latestSeason, as an anime's releases count it (m):
+// the anime season of TMDB's latest aired episode when TMDB lacks that
+// season; else latestSeason.
+func latestAnimeSeason(eps []tracking.Episode, today string, m *animeseason.Map) int {
+	latest := latestSeason(eps, today)
+	if m == nil {
+		return latest
+	}
+	var last [2]int
+	for _, e := range eps {
+		if e.Season > 0 && e.Number > 0 && aired(e, today) && (e.Season > last[0] || e.Season == last[0] && e.Number > last[1]) {
+			last = [2]int{e.Season, e.Number}
+		}
+	}
+	if n := m.SeasonOf(last); n > 0 && m.Pack(n) != nil {
+		return n
+	}
+	return latest
 }
 
 // reAnimeName: an anime-style release name, «[Group] Show - 01-08
@@ -266,13 +324,31 @@ var reAnimeName = regexp.MustCompile(`^\s*\[([^\]]+)\]\s*(.+?)\s*(?:-\s*(\d{1,4}
 var reLeadGroup = regexp.MustCompile(`^\s*\[([^\]]+)\]`)
 
 // parseName is release.Parse with the anime style added: a leading
-// «[Group]» is the group when the name has no «-GRP», and a « - 01-08» or
-// «(01-08)» after the title is its episodes (the title without them).
+// «[Group]» is the group when the name has no «-GRP», an anime's own season
+// («S3 - 05», «3rd Season», dashep.SeasonEpisodes) is the season, and a
+// « - 01-08» or «(01-08)» after the title is its episodes (the title
+// without them).
 func parseName(name string) release.Info {
 	info := release.Parse(name)
 	if info.Group == "" {
 		if m := reLeadGroup.FindStringSubmatch(name); m != nil {
 			info.Group = strings.TrimSpace(m[1])
+		}
+	}
+	if info.Episode == 0 {
+		// «[Group] Show S3 - 05», «Show 3rd Season - 01-11», «Show Season 3
+		// (01-11)», «Show 2nd Season»: the anime's own season and episodes
+		if se, f, l := dashep.SeasonEpisodes(name); se > 0 && (info.Season == 0 || info.Season == se) {
+			info.Season = se
+			if f > 0 {
+				info.Episode, info.IsSeasonPack = f, false
+				if l > f {
+					info.EpisodeEnd = l
+				}
+			} else {
+				info.IsSeasonPack = true
+			}
+			return info
 		}
 	}
 	if info.Episode > 0 || info.Season > 0 {
@@ -330,7 +406,7 @@ func holdsAll(have, want [][2]int) bool {
 // suggest offers, for a magnet-only pin, the release of its family holding
 // every episode the pin holds and the most more (the pin itself
 // is never changed here). An offer of the same link and count is kept.
-func (c *torrentScanner) suggest(ctx context.Context, t tracking.Title, eps []tracking.Episode, rs []indexer.ScoredRelease, season int, today string) error {
+func (c *torrentScanner) suggest(ctx context.Context, t tracking.Title, eps []tracking.Episode, rs []indexer.ScoredRelease, season int, today string, am *animeseason.Map) error {
 	p, ok, err := c.pins.ByTitle(ctx, t.ID)
 	if err != nil || !ok || !magnetOnly(p) {
 		return err
@@ -339,7 +415,7 @@ func (c *torrentScanner) suggest(ctx context.Context, t tracking.Title, eps []tr
 	// the pin's episodes (those the title lists, when it lists any)
 	listed := listedEpisodes(eps)
 	var pe [][2]int
-	for k := range EpisodesOf(p.Files, DefaultSeason(eps)) {
+	for k := range c.pins.Episodes(ctx, t, p.Files, eps) {
 		if listed == nil || listed[k] {
 			pe = append(pe, k)
 		}
@@ -354,7 +430,7 @@ func (c *torrentScanner) suggest(ctx context.Context, t tracking.Title, eps []tr
 		}
 		// an update holds every episode of the pin and more (another
 		// season of the same family is no update)
-		rc := covered(t, ri, eps, season, today)
+		rc := covered(t, ri, eps, season, today, am)
 		if !holdsAll(rc, pe) {
 			continue
 		}

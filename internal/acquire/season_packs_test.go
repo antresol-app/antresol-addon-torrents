@@ -58,7 +58,7 @@ func TestSeasonFiles(t *testing.T) {
 		{"the season is not there", entries(suitsPack, suitsFiles...), 4, "error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := seasonFiles(tc.entries, tc.season)
+			got, err := seasonFiles(tc.entries, tc.season, nil)
 			switch {
 			case tc.want == "error":
 				if err == nil || !errors.Is(err, ErrNoFiles) {

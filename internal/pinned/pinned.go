@@ -17,6 +17,7 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/tracking"
@@ -89,6 +90,10 @@ type Service struct {
 	// AfterScan (optional) runs after each pinned scan of a pinned title
 	// (Actions.Sync); an error is logged.
 	AfterScan func(ctx context.Context, t tracking.Title) error
+	// Seasons (optional) gives an anime's own seasons in TMDB's episodes
+	// (animeseason): a pin of «S03E01-11» of a title TMDB lists in one
+	// season holds that season's episodes 49–59.
+	Seasons animeseason.Source
 }
 
 // User-facing errors (catalog keys).
@@ -583,4 +588,19 @@ func mediaFile(p string) bool { return acquire.MediaFile(p) }
 // in index order; padding and other files are left out.
 func EpisodesOf(files []torrent.FileEntry, defaultSeason int) map[[2]int][]int {
 	return acquire.EpisodesOf(files, defaultSeason)
+}
+
+// animeMap is the anime seasons of series t (Seasons; nil for a film, a
+// title with none, or without Seasons).
+func (s *Service) animeMap(ctx context.Context, t tracking.Title) *animeseason.Map {
+	if s == nil || s.Seasons == nil || t.Kind == "movie" || t.TMDBID <= 0 {
+		return nil
+	}
+	return s.Seasons.Map(ctx, int(t.TMDBID))
+}
+
+// Episodes is EpisodesOf of a pin of title t, whose episode list is eps,
+// in TMDB's numbering (an anime's own seasons translated: animeMap).
+func (s *Service) Episodes(ctx context.Context, t tracking.Title, files []torrent.FileEntry, eps []tracking.Episode) map[[2]int][]int {
+	return acquire.AnimeEpisodesOf(files, DefaultSeason(eps), s.animeMap(ctx, t))
 }

@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/events"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
@@ -146,6 +147,11 @@ type Options struct {
 	// FFprobe (optional) checks a release's audio tracks before organize
 	// places them beside its videos (OrganizeJob.Probe).
 	FFprobe string
+	// Seasons (optional) gives an anime's own seasons in TMDB's episodes
+	// (animeseason): its releases' «S3 - 05» are selected, placed and
+	// counted as the TMDB episodes they are, and its releases are searched
+	// by those seasons.
+	Seasons animeseason.Source
 
 	// downloads go to TorrentsDir/movies, series, music, books, audiobooks
 	// and comics
@@ -2412,6 +2418,7 @@ func (s *Service) organize(ctx context.Context, ih string, manual, force bool) {
 		Artist: a.Meta.Artist, Author: a.Meta.Author, Release: a.Meta.Release, Aliases: a.Meta.Aliases, HandPicked: a.Meta.HandPicked, Force: force,
 		Picked: a.Meta.Picked, RequestedRoot: a.Meta.RequestedRoot, AlbumDir: a.Meta.AlbumDir, AlbumDirs: a.Meta.AlbumDirs,
 	}
+	job.Seasons = s.animeMap(ctx, a.Kind, a.TMDBID)
 	if s.o.FFprobe != "" && (a.Kind == KindMovie || a.Kind == KindSeries) {
 		job.Probe = organize.MediaProber(s.o.FFprobe)
 	}

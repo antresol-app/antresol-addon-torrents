@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
@@ -71,11 +72,12 @@ func (s *Service) Pending(ctx context.Context) ([]PendingAcquisition, error) {
 		if p.Kind == KindSeries {
 			// a pack of seasons asked for one by one covers those seasons
 			// whole (below); any other download what its files hold
-			if eps := s.fileCoverage(p); len(m.Seasons) == 0 && len(eps) > 0 {
+			am := s.animeMap(ctx, p.Kind, p.TMDBID)
+			if eps := s.fileCoverage(p, am); len(m.Seasons) == 0 && len(eps) > 0 {
 				out = append(out, eps...)
 				continue
 			}
-			coverage(&p, name, rel.String)
+			coverage(&p, name, rel.String, am)
 		}
 		// a pack of several seasons: each season asked for and not placed
 		// yet, whole (its selection holds the whole season, also when an
@@ -102,8 +104,10 @@ func (s *Service) Pending(ctx context.Context) ([]PendingAcquisition, error) {
 }
 
 // coverage widens a series request to what its release holds: a season
-// pack or an episode range (e.g. «S01E03-E08» picked for E03).
-func coverage(p *PendingAcquisition, name, rel string) {
+// pack or an episode range (e.g. «S01E03-E08» picked for E03); m (nil:
+// none) reads an anime's own seasons as TMDB's episodes («S03E01-11» of a
+// title TMDB lists in one season: S01E49-59).
+func coverage(p *PendingAcquisition, name, rel string, m *animeseason.Map) {
 	var r struct {
 		Title string `json:"title"`
 	}
@@ -119,6 +123,7 @@ func coverage(p *PendingAcquisition, name, rel string) {
 			// «S3 - 08»: one episode, not the whole season
 			info.Season, info.Episode, info.EpisodeEnd = se, ep, ep
 		}
+		info = animeInfo(info, t, m)
 		if info.Season > 0 && p.Season > 0 && info.Season != p.Season {
 			continue
 		}
@@ -149,7 +154,7 @@ func coverage(p *PendingAcquisition, name, rel string) {
 // as (organize.SeriesEpisodes, as its organize reads them), one row per
 // episode or multi-episode file, sorted. Nil before the engine has the file list,
 // or when no file tells its episode.
-func (s *Service) fileCoverage(p PendingAcquisition) []PendingAcquisition {
+func (s *Service) fileCoverage(p PendingAcquisition, m *animeseason.Map) []PendingAcquisition {
 	if s.o.Engine == nil {
 		return nil
 	}
@@ -165,7 +170,7 @@ func (s *Service) fileCoverage(p PendingAcquisition) []PendingAcquisition {
 	}
 	var out []PendingAcquisition
 	seen := map[[3]int]bool{}
-	for _, k := range organize.SeriesEpisodes(paths, p.Season, p.Episode) {
+	for _, k := range organize.SeriesEpisodes(paths, p.Season, p.Episode, m) {
 		if seen[k] {
 			continue
 		}

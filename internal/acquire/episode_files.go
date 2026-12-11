@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/extaudio"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/subtitles"
@@ -34,15 +35,21 @@ func MediaFile(p string) bool {
 }
 
 // fileEpisodes are the episodes a file's own name names: its SxxEyy code
-// (a range counts each episode), an anime-style « - 08», the season from
-// organize.FileSeason or defaultSeason.
-func fileEpisodes(p string, defaultSeason int) [][2]int {
+// (a range counts each episode), an anime-style «S3 - 08» or «3rd Season
+// - 08», or « - 08», the season from organize.FileSeason or defaultSeason;
+// m (nil: none) turns an anime's own seasons into TMDB's episodes.
+func fileEpisodes(p string, defaultSeason int, m *animeseason.Map) [][2]int {
 	base := path.Base(p)
 	info := release.Parse(base)
 	first, last := info.Episode, info.EpisodeEnd
+	season := info.Season
 	if first == 0 {
-		// the same numbers organize places the file by
-		first, last = dashep.DashEpisodes(base)
+		if se, f, l := dashep.SeasonEpisodes(base); se > 0 && f > 0 {
+			season, first, last = se, f, l
+		} else {
+			// the same numbers organize places the file by
+			first, last = dashep.DashEpisodes(base)
+		}
 	}
 	if first <= 0 {
 		return nil
@@ -50,18 +57,13 @@ func fileEpisodes(p string, defaultSeason int) [][2]int {
 	if last < first {
 		last = first
 	}
-	season := info.Season
 	if season == 0 {
 		season = organize.FileSeason(p)
 	}
 	if season == 0 {
 		season = defaultSeason
 	}
-	var out [][2]int
-	for e := first; e <= last && e-first < 500; e++ {
-		out = append(out, [2]int{season, e})
-	}
-	return out
+	return m.Keys(season, first, last)
 }
 
 // EpisodesOf maps each episode a release holds, {season, episode}, to its
@@ -69,17 +71,24 @@ func fileEpisodes(p string, defaultSeason int) [][2]int {
 // each by its own name) in index order; padding and other files are left
 // out.
 func EpisodesOf(files []torrent.FileEntry, defaultSeason int) map[[2]int][]int {
+	return AnimeEpisodesOf(files, defaultSeason, nil)
+}
+
+// AnimeEpisodesOf is EpisodesOf in TMDB's numbering of a title whose
+// releases count their own seasons (m, see animeseason; nil: EpisodesOf).
+func AnimeEpisodesOf(files []torrent.FileEntry, defaultSeason int, m *animeseason.Map) map[[2]int][]int {
 	out := map[[2]int][]int{}
 	for _, f := range files {
 		if f.Padding || !MediaFile(f.Path) {
 			continue
 		}
-		for _, k := range fileEpisodes(f.Path, defaultSeason) {
+		for _, k := range fileEpisodes(f.Path, defaultSeason, m) {
 			out[k] = append(out[k], f.Index)
 		}
 	}
 	for k := range out {
 		slices.Sort(out[k])
+		out[k] = slices.Compact(out[k])
 	}
 	return out
 }
@@ -89,8 +98,8 @@ func EpisodesOf(files []torrent.FileEntry, defaultSeason int) map[[2]int][]int {
 // episodes (a release of one episode, or names that tell none: as before,
 // organize reads them), else the files of that episode, or ErrNoFiles when
 // the release has none of it (the next release is tried).
-func episodeFiles(entries []torrent.FileEntry, season, episode int) ([]int, error) {
-	eps := EpisodesOf(entries, season)
+func episodeFiles(entries []torrent.FileEntry, season, episode int, m *animeseason.Map) ([]int, error) {
+	eps := AnimeEpisodesOf(entries, season, m)
 	if len(eps) < 2 {
 		return nil, nil
 	}
@@ -106,13 +115,13 @@ func episodeFiles(entries []torrent.FileEntry, season, episode int) ([]int, erro
 // (episodeFiles); any other, or an episode request whose release tells no
 // episodes, those of the season (seasonFiles). perEpisode: the selection
 // is episodes' files, not whole seasons'.
-func requestFiles(entries []torrent.FileEntry, req AcquireRequest) (files []int, perEpisode bool, err error) {
+func requestFiles(entries []torrent.FileEntry, req AcquireRequest, m *animeseason.Map) (files []int, perEpisode bool, err error) {
 	if req.Episode > 0 {
-		if files, err = episodeFiles(entries, req.Season, req.Episode); files != nil || err != nil {
+		if files, err = episodeFiles(entries, req.Season, req.Episode, m); files != nil || err != nil {
 			return files, true, err
 		}
 	}
-	files, err = seasonFiles(entries, req.Season)
+	files, err = seasonFiles(entries, req.Season, m)
 	return files, false, err
 }
 
@@ -121,6 +130,9 @@ func requestFiles(entries []torrent.FileEntry, req AcquireRequest) (files []int,
 func namesOneEpisode(title string) bool {
 	if se, _ := dashSeasonEpisode(title); se > 0 {
 		return true // «S3 - 08»
+	}
+	if se, f, l := dashep.SeasonEpisodes(title); se > 0 && f > 0 {
+		return l <= f // «Show 3rd Season - 08»
 	}
 	info := release.Parse(title)
 	return info.Episode > 0 && info.EpisodeEnd <= info.Episode && !info.IsSeasonPack

@@ -572,7 +572,7 @@ func (p *pinnedAPI) downloadEpisodes(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalErr(w, r, "followapi", "pinned download episodes", err)
 		return
 	}
-	byEp := pinned.EpisodesOf(pin.Files, pinned.DefaultSeason(eps))
+	byEp := p.Pins.Episodes(r.Context(), t, pin.Files, eps)
 	var files []int
 	for _, n := range in.Episodes {
 		files = append(files, byEp[[2]int{in.Season, n}]...)
