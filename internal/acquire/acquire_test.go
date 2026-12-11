@@ -937,13 +937,13 @@ func TestPickFileNoWrongEpisode(t *testing.T) {
 		{Index: 0, Path: "S01/Show.S01E01.mkv", Size: 900},
 		{Index: 1, Path: "S01/Show.S01E02.mkv", Size: 800},
 	}
-	if i := PickFile(files, 1, 5); i != -1 {
+	if i := PickFile(files, 1, 5, nil); i != -1 {
 		t.Fatalf("picked %d for a missing episode", i)
 	}
-	if i := PickFile(files, 1, 2); i != 1 {
+	if i := PickFile(files, 1, 2, nil); i != 1 {
 		t.Fatalf("picked %d", i)
 	}
-	if i := PickFile(files[:1], 1, 5); i != 0 {
+	if i := PickFile(files[:1], 1, 5, nil); i != 0 {
 		t.Fatalf("single-file torrent: %d", i)
 	}
 }

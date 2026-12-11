@@ -195,3 +195,57 @@ func TestReleasesAnimeSeason(t *testing.T) {
 		t.Fatalf("seasons %+v", got)
 	}
 }
+
+// «Смотреть сейчас» of TMDB's S01E53 from a pack of the anime's own third
+// season plays that season's episode 5, however the pack names it.
+func TestPickFileAnimeSeason(t *testing.T) {
+	m := coretest.AnimeMap()
+	for _, n := range animeNamings {
+		var files []torrent.FileInfo
+		for _, f := range animeFiles(n.folder, n.pattern) {
+			files = append(files, torrent.FileInfo{Index: f.Index, Path: f.Path, Size: 1000 + int64(f.Index)})
+		}
+		if i := PickFile(files, 1, 53, m); i != 4 {
+			t.Errorf("%s: picked %d, want 4", n.folder, i)
+		}
+		if i := PickFile(files, 1, 60, m); i != -1 {
+			t.Errorf("%s: picked %d for an episode the pack lacks", n.folder, i)
+		}
+	}
+	// absolute numbers in an anime pack, and plain dash numbers without a map
+	abs := []torrent.FileInfo{{Index: 0, Path: "Show/[Grp] Show - 49.mkv", Size: 9}, {Index: 1, Path: "Show/[Grp] Show - 53.mkv", Size: 1}}
+	if i := PickFile(abs, 1, 53, m); i != 1 {
+		t.Errorf("absolute: picked %d", i)
+	}
+	if i := PickFile(abs, 1, 53, nil); i != 1 {
+		t.Errorf("absolute, no map: picked %d", i)
+	}
+	// no map: S03E05 is season 3, never TMDB's S01E53
+	s3 := []torrent.FileInfo{{Index: 0, Path: "Show/Show.S03E05.mkv", Size: 9}, {Index: 1, Path: "Show/Show.S03E06.mkv", Size: 1}}
+	if i := PickFile(s3, 1, 53, nil); i != -1 {
+		t.Errorf("non-anime: picked %d", i)
+	}
+	if i := PickFile(s3, 3, 6, nil); i != 1 {
+		t.Errorf("non-anime S03E06: picked %d", i)
+	}
+}
+
+func TestAcquireStreamAnimePack(t *testing.T) {
+	e := newEnv(t)
+	e.svc.o.Seasons = coretest.AnimeSeasons()
+	ih := "dddddddddddddddddddddddddddddddddddddddd"
+	e.idx.resp = indexer.SearchResponse{Releases: []indexer.ScoredRelease{relx("[Grp] Show S3 [01-11] [1080p]", "magnet:?xt=urn:btih:"+ih, 1, 5)}}
+	e.eng.nextIH = ih
+	e.eng.nextFiles = []torrent.FileInfo{
+		{Index: 0, Path: "[Grp] Show S3/[Grp] Show S3 - 04 [1080p].mkv", Size: 900},
+		{Index: 1, Path: "[Grp] Show S3/[Grp] Show S3 - 05 [1080p].mkv", Size: 800},
+		{Index: 2, Path: "[Grp] Show S3/[Grp] Show S3 - 06 [1080p].mkv", Size: 700},
+	}
+	res, err := e.svc.Acquire(context.Background(), AcquireRequest{TMDBID: coretest.AnimeTMDBID, Kind: KindSeries, Season: 1, Episode: 53, Mode: ModeStream})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FileIndex != 1 {
+		t.Fatalf("result %+v", res)
+	}
+}

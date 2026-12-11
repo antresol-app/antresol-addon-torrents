@@ -1404,7 +1404,7 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 			}
 			return AcquireResult{}, wrapErr(ErrNoFiles, "Раздача пока не отвечает — у неё нет участников. Попробуйте другую", err)
 		}
-		idx := PickFile(h.Files(), req.Season, req.Episode)
+		idx := PickFile(h.Files(), req.Season, req.Episode, s.animeMap(ctx, req.Kind, req.TMDBID))
 		if idx < 0 {
 			return AcquireResult{}, uerr(ErrNoFiles, "В раздаче нет подходящего видео. Попробуйте другую")
 		}
@@ -1659,10 +1659,13 @@ func StreamURL(ih string, idx int) string {
 	return "/api/torrent-stream/" + ih + "/" + strconv.Itoa(idx)
 }
 
-// PickFile returns the file to play: for an episode the video whose
-// SxxEyy matches (else the only/largest video), otherwise the largest
-// video. -1 when there is no video.
-func PickFile(files []torrent.FileInfo, season, episode int) int {
+// PickFile returns the file to play: for an episode the video whose name
+// (its SxxEyy, an anime-style «S3 - 05» or « - 05», its season folder:
+// fileEpisodes) holds it (else the only/largest video), otherwise the
+// largest video. m (nil: none) is the title's anime seasons: an episode
+// asked for by TMDB's number (S01E53) is found in a pack of the anime's own
+// season 3 («S03E05», «S3 - 05»). -1 when there is no video.
+func PickFile(files []torrent.FileInfo, season, episode int, m *animeseason.Map) int {
 	best, bestSize := -1, int64(-1)
 	match, matchSize := -1, int64(-1)
 	videos := 0
@@ -1674,15 +1677,12 @@ func PickFile(files []torrent.FileInfo, season, episode int) int {
 		if f.Size > bestSize {
 			best, bestSize = f.Index, f.Size
 		}
-		if episode > 0 {
-			info := release.Parse(filepath.Base(f.Path))
-			s := info.Season
-			if s == 0 {
-				s = release.Parse(filepath.Base(filepath.Dir(f.Path))).Season
-			}
-			end := max(info.EpisodeEnd, info.Episode)
-			if info.Episode > 0 && info.Episode <= episode && episode <= end && (s == 0 || season == 0 || s == season) && f.Size > matchSize {
-				match, matchSize = f.Index, f.Size
+		if episode > 0 && f.Size > matchSize {
+			for _, k := range fileEpisodes(f.Path, max(season, 1), m) {
+				if k[1] == episode && (season == 0 || k[0] == season) {
+					match, matchSize = f.Index, f.Size
+					break
+				}
 			}
 		}
 	}
