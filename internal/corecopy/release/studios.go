@@ -35,6 +35,21 @@ var coreStudios = []studio{
 	{"Amedia", nil},
 	{"Coldfilm", []string{"cold film"}},
 	{"IdeaFilm", []string{"idea film"}},
+	// anime
+	{"AniLibria", []string{"anilibria.tv", "анилибрия", "aniliberty", "анилиберти"}},
+	{"AniDUB", []string{"ani dub", "анидаб"}},
+	{"AnimeVost", []string{"anime vost", "анимевост"}},
+	{"SHIZA Project", []string{"shiza", "шиза проджект"}},
+	{"Anistar", []string{"ani star", "анистар"}},
+	{"Animedia", []string{"anime media", "анимедиа"}},
+	{"Dream Cast", []string{"dreamcast", "дрим каст"}},
+	{"StudioBand", []string{"studio band", "студиобэнд"}},
+	{"Reanimedia", []string{"реанимедиа"}},
+	{"AniFilm", []string{"ani film", "анифильм"}},
+	{"AniMaunt", []string{"анимаунт"}},
+	{"JAM Club", []string{"jamclub"}},
+	{"Kansai Studio", []string{"кансай студио"}},
+	{"Wakanim", []string{"ваканим"}},
 }
 
 // studios in suggestion order (KnownStudios): coreStudios, plus what

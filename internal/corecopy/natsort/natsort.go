@@ -6,6 +6,7 @@
 package natsort
 
 import (
+	"cmp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -24,6 +25,15 @@ func Less(a, b string) bool {
 		return c < 0
 	}
 	return a < b
+}
+
+// Compare is Less as a three-way comparison (for slices.SortFunc and
+// sort.Slice with < 0): -1, 0 or 1, and 0 only for equal strings.
+func Compare(a, b string) int {
+	if c := compare(fold(a), fold(b)); c != 0 {
+		return cmp.Compare(c, 0)
+	}
+	return strings.Compare(a, b)
 }
 
 func compare(a, b string) int {

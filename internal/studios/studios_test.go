@@ -37,7 +37,8 @@ func TestRegister(t *testing.T) {
 		}
 	}
 	want := []string{"LostFilm", "Кубик в Кубе", "HDRezka Studio", "NewStudio", "AlexFilm", "Jaskier", "TVShows",
-		"Кураж-Бамбей", "Red Head Sound", "BaibaKo", "Pifagor", "Novamedia", "SDI Media", "Amedia", "Coldfilm", "IdeaFilm"}
+		"Кураж-Бамбей", "Red Head Sound", "BaibaKo", "Pifagor", "Novamedia", "SDI Media", "Amedia", "Coldfilm", "IdeaFilm",
+		"AniLibria", "AniDUB", "AnimeVost", "SHIZA Project", "Anistar", "Animedia", "Dream Cast", "StudioBand", "Reanimedia", "AniFilm", "AniMaunt", "JAM Club", "Kansai Studio", "Wakanim"}
 	if got := release.KnownStudios(); !slices.Equal(got, want) {
 		t.Fatalf("%v", got)
 	}
