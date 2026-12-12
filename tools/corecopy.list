@@ -32,6 +32,9 @@ metadata/wikidata/*.go
 # those work on library.Repo, which the addon replaces with its library
 # adapter over addonkit, so they are not copied.
 metadata/tmdb/client.go metadata/tmdb/genres.go metadata/tmdb/related.go metadata/tmdb/videos.go metadata/tmdb/discover.go
+# an anime's own seasons from TMDB's episode group of seasons (a client
+# of the tmdb files above)
+metadata/animeseason/*.go
 metadata/musicbrainz/artist.go metadata/musicbrainz/catalog.go metadata/musicbrainz/client.go metadata/musicbrainz/match.go metadata/musicbrainz/names.go
 metadata/openlibrary/client.go
 subtitles/sidecar.go

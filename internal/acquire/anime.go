@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/dashep"

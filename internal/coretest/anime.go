@@ -1,6 +1,6 @@
 package coretest
 
-import "github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
+import "github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/animeseason"
 
 // AnimeTMDBID is the TMDB id of AnimeMap's title.
 const AnimeTMDBID = 220542

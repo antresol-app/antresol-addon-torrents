@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/tracking"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coretest"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"

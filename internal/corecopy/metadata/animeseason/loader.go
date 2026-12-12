@@ -1,3 +1,5 @@
+// Code copied from the core by tools/corecopy.sh. DO NOT EDIT.
+
 package animeseason
 
 import (
@@ -17,8 +19,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"
 )
 
-// TMDB is what the loader asks of *tmdb.Client (through the core's
-// metadata pass-through).
+// TMDB is what the loader asks of *tmdb.Client.
 type TMDB interface {
 	TV(ctx context.Context, id int) (tmdb.Details, error)
 	Raw(ctx context.Context, p string, q url.Values) (status int, contentType string, body []byte, err error)

@@ -1,3 +1,5 @@
+// Code copied from the core by tools/corecopy.sh. DO NOT EDIT.
+
 // Package animeseason turns an anime's own season numbering into TMDB's.
 //
 // TMDB often lists an anime in one long season (season 1, episodes 1–59)

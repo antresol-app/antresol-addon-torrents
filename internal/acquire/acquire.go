@@ -23,11 +23,11 @@ import (
 	"time"
 
 	atorrent "github.com/anacrolix/torrent"
-	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/events"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/musicbrainz"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/openlibrary"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"

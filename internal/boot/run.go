@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
-	"github.com/antresol-app/antresol-addon-torrents/internal/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/events"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/animeseason"
 	"github.com/antresol-app/antresol-addon-torrents/internal/follow"
 	"github.com/antresol-app/antresol-addon-torrents/internal/importer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
