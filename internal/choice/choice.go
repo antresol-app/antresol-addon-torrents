@@ -29,6 +29,9 @@ type Choice struct {
 	Link     string
 	SourceID int64
 	InfoHash string
+	// ReleaseTitle is the release's name (the source's title, else the
+	// torrent's own name); "" when unknown.
+	ReleaseTitle string
 	// Episodes are the [season, episode] pairs a series' release holds
 	// (nil for a film).
 	Episodes [][2]int
@@ -95,11 +98,12 @@ func (s *Store) Record(ctx context.Context, kind string, tmdbID int, uid string,
 	}
 	defer tx.Rollback()
 	for _, u := range uids {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO release_choices (kind, tmdb_id, user_uid, link, source_id, infohash, episodes_json, chosen_at)
-			VALUES (?,?,?,?,?,?,?,?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO release_choices (kind, tmdb_id, user_uid, link, source_id, infohash, release_title, episodes_json, chosen_at)
+			VALUES (?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(kind, tmdb_id, user_uid) DO UPDATE SET link=excluded.link, source_id=excluded.source_id,
-			  infohash=excluded.infohash, episodes_json=excluded.episodes_json, chosen_at=excluded.chosen_at`,
-			kind, tmdbID, u, c.Link, max(c.SourceID, 0), strings.ToLower(c.InfoHash), string(b), at); err != nil {
+			  infohash=excluded.infohash, release_title=excluded.release_title, episodes_json=excluded.episodes_json,
+			  chosen_at=excluded.chosen_at`,
+			kind, tmdbID, u, c.Link, max(c.SourceID, 0), strings.ToLower(c.InfoHash), strings.TrimSpace(c.ReleaseTitle), string(b), at); err != nil {
 			return err
 		}
 	}
@@ -137,8 +141,8 @@ func (s *Store) get(ctx context.Context, kind string, tmdbID int, uid string, se
 	}
 	var c Choice
 	var eps, at string
-	err := s.DB.QueryRowContext(ctx, `SELECT link, source_id, infohash, episodes_json, chosen_at FROM release_choices
-		WHERE kind=? AND tmdb_id=? AND user_uid=?`, kind, tmdbID, uid).Scan(&c.Link, &c.SourceID, &c.InfoHash, &eps, &at)
+	err := s.DB.QueryRowContext(ctx, `SELECT link, source_id, infohash, release_title, episodes_json, chosen_at FROM release_choices
+		WHERE kind=? AND tmdb_id=? AND user_uid=?`, kind, tmdbID, uid).Scan(&c.Link, &c.SourceID, &c.InfoHash, &c.ReleaseTitle, &eps, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Choice{}, false, nil
 	}

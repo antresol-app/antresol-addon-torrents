@@ -47,13 +47,14 @@ func (a *choiceAcq) Acquire(ctx context.Context, req acquire.AcquireRequest) (ac
 }
 
 type choiceEnv struct {
-	acq      *choiceAcq
-	api      http.Handler
-	choices  *choice.Store
-	pin      string // the pinned release's link ("" = no pin)
-	pinPlays int
-	watched  []string
-	episodes map[string][][2]int // by infohash: what ReleaseEpisodes answers
+	releaseName func(ih string) string
+	acq         *choiceAcq
+	api         http.Handler
+	choices     *choice.Store
+	pin         string // the pinned release's link ("" = no pin)
+	pinPlays    int
+	watched     []string
+	episodes    map[string][][2]int // by infohash: what ReleaseEpisodes answers
 }
 
 func newChoiceEnv(t *testing.T) *choiceEnv {
@@ -71,6 +72,12 @@ func newChoiceEnv(t *testing.T) *choiceEnv {
 					return nil
 				}
 				return e.episodes[ih]
+			},
+			ReleaseName: func(ih string) string {
+				if e.releaseName == nil {
+					return ""
+				}
+				return e.releaseName(ih)
 			},
 		},
 		HasSources:  func(context.Context) (bool, error) { return true, nil },
@@ -101,6 +108,9 @@ func newChoiceEnv(t *testing.T) *choiceEnv {
 	e.api = mux
 	return e
 }
+
+// setReleaseName sets what ReleaseName answers.
+func (e *choiceEnv) setReleaseName(f func(ih string) string) { e.releaseName = f }
 
 // pick runs «Смотреть сейчас» of episode ep of season 1 from the release
 // link, chosen in the list, as user.
@@ -260,5 +270,45 @@ func TestChoice_FallbackAndDownloads(t *testing.T) {
 	}
 	if got := e.quick(t, veraU, 1, 1); got != relA {
 		t.Fatalf("a download changed the default: %q", got)
+	}
+}
+
+// A Dolby Vision only release (profile 5) one adult chose is not the
+// household's default for the others (the core refuses it on a screen
+// without Dolby Vision): they get the server's pick and their list marks
+// nothing; the adult who chose it keeps it. Its name comes with the row's
+// ref, else from the torrent itself.
+func TestChoice_DolbyVisionOnlyIsNoDefault(t *testing.T) {
+	e := newChoiceEnv(t)
+	e.episodes["ih-a"] = [][2]int{{1, 1}, {1, 2}, {1, 3}}
+	e.acq.relResp = indexer.SearchResponse{Releases: []indexer.ScoredRelease{relL("A", relA), relL("B", relB)}}
+	ref := appRef{K: refRelease, S: 1, E: 1, L: relA, Src: 4, T: "Сериал.S01.2160p.WEB-DL.DV"}.encode()
+	if w := do(e.api, "POST", "/api/app/run", annaU, refBody("watch", "series", 10, ref, "")); w.Code != 200 {
+		t.Fatalf("pick: %d %s", w.Code, w.Body)
+	}
+	if got := e.quick(t, annaU, 1, 2); got != relA {
+		t.Fatalf("Anna keeps her own choice: %q", got)
+	}
+	if got := e.quick(t, borisU, 1, 2); got != "" {
+		t.Fatalf("Boris: the server picks, not a Dolby Vision only default: %q", got)
+	}
+	w := do(e.api, "POST", "/api/app/step", borisU, `{"way":"watch","kind":"series","tmdbId":10,"season":1,"episode":2}`)
+	if w.Code != 200 || strings.Contains(w.Body.String(), `"current":true`) {
+		t.Fatalf("Boris's list marks no row: %d %s", w.Code, w.Body)
+	}
+
+	// the same through the torrent's own name (no title in the ref)
+	e.episodes["ih-b"] = [][2]int{{1, 1}, {1, 2}, {1, 3}}
+	names := map[string]string{"ih-b": "Serial.S01.2160p.WEB-DL.DoVi.x265"}
+	e.setReleaseName(func(ih string) string { return names[ih] })
+	e.pick(t, veraU, 1, relB)
+	if got := e.quick(t, borisU, 1, 3); got != "" {
+		t.Fatalf("Boris after Vera's pick: %q", got)
+	}
+	// an HDR10 copy is a default again
+	names["ih-b"] = "Serial.S01.2160p.WEB-DL.DV.HDR10.x265"
+	e.pick(t, veraU, 1, relB)
+	if got := e.quick(t, borisU, 1, 3); got != relB {
+		t.Fatalf("a DV HDR10 default: %q", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/choice"
+	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -40,7 +41,7 @@ func (h *handlers) applyChoice(ctx context.Context, u addonkit.User, req acquire
 	if h.Choices == nil || !watchKind(req) || strings.TrimSpace(req.ReleaseLink) != "" || req.TorrentFile != nil {
 		return req, false
 	}
-	c, ok, err := h.Choices.For(ctx, req.Kind, req.TMDBID, u.UID, req.Season, req.Episode)
+	c, ok, err := h.watchChoice(ctx, u, req.Kind, req.TMDBID, req.Season, req.Episode)
 	if err != nil {
 		slog.Warn("find: chosen release", "kind", req.Kind, "tmdbId", req.TMDBID, "err", err)
 		return req, false
@@ -50,6 +51,36 @@ func (h *handlers) applyChoice(ctx context.Context, u addonkit.User, req acquire
 	}
 	req.ReleaseLink, req.SourceID = c.Link, c.SourceID
 	return req, true
+}
+
+// watchChoice is the release u watches the title from without choosing:
+// u's own choice, else the household's default (each only when it holds
+// the episode). A default that is Dolby Vision only (profile 5) is left
+// out: another adult may have chosen it on a screen that shows Dolby
+// Vision, and the core refuses it on one that does not, where the
+// server's pick (which ranks it down) plays instead. An own choice stays:
+// the profile chose it knowing its badge.
+func (h *handlers) watchChoice(ctx context.Context, u addonkit.User, kind string, tmdbID, season, episode int) (choice.Choice, bool, error) {
+	if h.Choices == nil {
+		return choice.Choice{}, false, nil
+	}
+	if c, ok, err := h.Choices.Own(ctx, kind, tmdbID, u.UID, season, episode); err != nil || ok {
+		return c, ok, err
+	}
+	return h.houseDefault(ctx, kind, tmdbID, season, episode)
+}
+
+// houseDefault is the household's default release of the title when it
+// holds the episode and is not Dolby Vision only (watchChoice).
+func (h *handlers) houseDefault(ctx context.Context, kind string, tmdbID, season, episode int) (choice.Choice, bool, error) {
+	if h.Choices == nil {
+		return choice.Choice{}, false, nil
+	}
+	c, ok, err := h.Choices.Default(ctx, kind, tmdbID, season, episode)
+	if err != nil || !ok || indexer.DolbyVisionOnly(c.ReleaseTitle) {
+		return choice.Choice{}, false, err
+	}
+	return c, true, nil
 }
 
 // ownChoice: u chose a release of the title that holds the episode (it
@@ -77,7 +108,11 @@ func (h *handlers) recordChoice(ctx context.Context, u addonkit.User, req acquir
 		}
 		link, src = "magnet:?xt=urn:btih:"+ih, 0
 	}
-	c := choice.Choice{Link: link, SourceID: src, InfoHash: ih}
+	title := strings.TrimSpace(req.ReleaseTitle)
+	if title == "" && h.ReleaseName != nil && ih != "" {
+		title = h.ReleaseName(ih)
+	}
+	c := choice.Choice{Link: link, SourceID: src, InfoHash: ih, ReleaseTitle: title}
 	if req.Kind == acquire.KindSeries {
 		if h.ReleaseEpisodes == nil {
 			return

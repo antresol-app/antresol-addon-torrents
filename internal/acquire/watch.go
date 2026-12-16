@@ -69,6 +69,16 @@ func (s *Service) ReleaseEpisodes(ctx context.Context, tmdbID, defaultSeason int
 	return out
 }
 
+// ReleaseName is torrent ih's own name; "" when the engine does not have
+// it.
+func (s *Service) ReleaseName(ih string) string {
+	h, ok := s.o.Engine.Get(strings.ToLower(ih))
+	if !ok {
+		return ""
+	}
+	return h.Status().Name
+}
+
 // SetOnRemoved sets the function called with a download's key after
 // Remove took it away (a torrent or a direct download): the watch inputs
 // of it are dropped there.

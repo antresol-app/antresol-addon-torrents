@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
@@ -224,7 +225,25 @@ type appRef struct {
 	Src int64  `json:"src,omitempty"`
 	// A: all the seasons of a series («Скачать»): S stays 0, E too
 	A bool `json:"a,omitempty"`
+	// T: a release's name (refTitle), kept with the choice it makes
+	T string `json:"t,omitempty"`
 }
+
+// refTitle is a release's name as a ref carries it: at most maxRefTitle
+// bytes, cut on a rune.
+func refTitle(s string) string {
+	if len(s) <= maxRefTitle {
+		return s
+	}
+	cut := maxRefTitle
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// maxRefTitle bounds the release name a ref carries.
+const maxRefTitle = 300
 
 // maxRef bounds a ref (a magnet link is a few hundred bytes).
 const maxRef = 16 << 10
@@ -482,7 +501,7 @@ func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in app
 		}
 		row := releaseRow(r, rel.Info.Resolution, rel.Info.HDR, rel.Info.Codec, rel.Info.Source, rel.Info.IsSeasonPack,
 			rel.Info.Audio, rel.Info.Subs, rel.Info.Studios, rel.Size, rel.Seeders, rel.SourceName, rel.Title,
-			appRef{K: refRelease, S: season, E: episode, Q: quality, L: link, Src: rel.SourceID, A: all})
+			appRef{K: refRelease, S: season, E: episode, Q: quality, L: link, Src: rel.SourceID, A: all, T: refTitle(rel.Title)})
 		if current != "" && link == current {
 			// the release the title plays: marked, and first
 			row.Current, current = true, ""
@@ -635,7 +654,7 @@ func (h *appHandlers) currentLink(r *http.Request, kind string, tmdbID, season, 
 		}
 	}
 	if h.Choices != nil {
-		if c, ok, err := h.Choices.Default(ctx, kind, tmdbID, season, episode); err == nil && ok {
+		if c, ok, err := h.houseDefault(ctx, kind, tmdbID, season, episode); err == nil && ok {
 			return c.Link
 		}
 	}
@@ -653,7 +672,7 @@ func (h *appHandlers) run(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var link string
+	var link, title string
 	var src int64
 	season, episode, quality := in.Season, in.Episode, ""
 	if ref != nil {
@@ -661,7 +680,7 @@ func (h *appHandlers) run(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос") // a step's row is not a start
 			return
 		}
-		season, episode, quality, link, src = ref.S, ref.E, ref.Q, ref.L, ref.Src
+		season, episode, quality, link, src, title = ref.S, ref.E, ref.Q, ref.L, ref.Src, ref.T
 		if in.Kind == acquire.KindMovie {
 			season, episode = 0, 0
 		}
@@ -687,10 +706,10 @@ func (h *appHandlers) run(w http.ResponseWriter, r *http.Request) {
 		h.runKeep(w, r, in, season, quality, link, src)
 		return
 	}
-	h.runWatch(w, r, in, season, episode, link, src)
+	h.runWatch(w, r, in, season, episode, link, title, src)
 }
 
-func (h *appHandlers) runWatch(w http.ResponseWriter, r *http.Request, in appCall, season, episode int, link string, src int64) {
+func (h *appHandlers) runWatch(w http.ResponseWriter, r *http.Request, in appCall, season, episode int, link, title string, src int64) {
 	if h.d.Watch == nil {
 		http.NotFound(w, r)
 		return
@@ -717,7 +736,7 @@ func (h *appHandlers) runWatch(w http.ResponseWriter, r *http.Request, in appCal
 		actx = indexer.WithSettle(ctx, indexer.SettleGrace, indexer.SettleCap)
 	}
 	res, err := h.acquireAs(actx, u, h.myLanguages(r), acquire.AcquireRequest{TMDBID: in.TMDBID, Kind: in.Kind,
-		Season: season, Episode: episode, Mode: acquire.ModeStream, ReleaseLink: link, SourceID: src})
+		Season: season, Episode: episode, Mode: acquire.ModeStream, ReleaseLink: link, ReleaseTitle: title, SourceID: src})
 	if err != nil {
 		httpx.AcquireErr(w, r, "find", "app watch", err)
 		return

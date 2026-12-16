@@ -238,7 +238,8 @@ func main() {
 				Approve: core.ApproveRequests, Added: pusher.Changed, AnimeSeasons: svc.Acq.AnimeSeasons,
 				SeriesRest: func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error) {
 					return svc.Acq.SeriesRest(ctx, tmdbID, restExtras)
-				}, Choices: &choice.Store{DB: b.DB}, ReleaseEpisodes: svc.Acq.ReleaseEpisodes}
+				}, Choices: &choice.Store{DB: b.DB}, ReleaseEpisodes: svc.Acq.ReleaseEpisodes,
+				ReleaseName: svc.Acq.ReleaseName}
 			files, stats := find.Admin(fd)
 			adminAPI.set(admin.Routes(admin.Deps{
 				Acquire: svc.Acq, Sources: svc.Sources, Settings: svc.Settings, NoSeed: svc.NoSeed,

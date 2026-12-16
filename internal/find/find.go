@@ -89,6 +89,11 @@ type Deps struct {
 	// (acquire.Service.ReleaseEpisodes), kept with a choice; without it a
 	// series' choice holds none and is never used.
 	ReleaseEpisodes func(ctx context.Context, tmdbID, defaultSeason int, ih string) [][2]int
+	// ReleaseName (optional) is torrent ih's own name
+	// (acquire.Service.ReleaseName), kept with a choice made without the
+	// source's title (the web page, an own .torrent file) so a Dolby Vision
+	// only release is known as one.
+	ReleaseName func(ih string) string
 }
 
 // Register adds the adults' routes to mux (the /api/ routes served once
