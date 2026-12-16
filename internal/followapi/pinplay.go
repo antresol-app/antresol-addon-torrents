@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/tracking"
+	"github.com/antresol-app/antresol-addon-torrents/internal/pinned"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -15,30 +17,13 @@ import (
 // started (the caller falls back to the server's own pick). The errors are
 // those of the acquire and watch services, for their writers.
 func (d Deps) PlayPinned(ctx context.Context, u addonkit.User, kind string, tmdbID int64, season, episode int) (id string, found bool, err error) {
-	if d.Pins == nil || d.Pins.Tracking == nil || d.Acquire == nil || d.Library == nil || d.Watch == nil {
+	if d.Acquire == nil || d.Watch == nil {
 		return "", false, nil
 	}
 	p := &pinnedAPI{d}
-	t, tracked, err := p.tracking().TitleByTMDB(ctx, kind, tmdbID)
-	if err != nil {
-		return "", false, fmt.Errorf("pinned title: %w", err)
-	}
-	if !tracked {
-		return "", false, nil // nobody pins an untracked title
-	}
-	ok, err := titleVisible(ctx, p.Library, u, t)
-	if err != nil {
-		return "", false, fmt.Errorf("pinned gate: %w", err)
-	}
-	if !ok {
-		return "", false, nil // a hidden title is not told apart
-	}
-	pin, has, err := p.Pins.ByTitle(ctx, t.ID)
-	if err != nil {
-		return "", false, fmt.Errorf("pinned get: %w", err)
-	}
-	if !has {
-		return "", false, nil
+	t, pin, has, err := d.visiblePin(ctx, u, kind, tmdbID)
+	if err != nil || !has {
+		return "", false, err
 	}
 	req, err := streamRequest(u, kind, t, pin, season, episode)
 	if err != nil {
@@ -51,4 +36,45 @@ func (d Deps) PlayPinned(ctx context.Context, u addonkit.User, kind string, tmdb
 	p.added()
 	id, err = p.Watch(ctx, u, strings.ToLower(out.InfoHash), out.FileIndex)
 	return id, true, err
+}
+
+// PinnedLink is the link the title's pinned release streams from (as
+// PlayPinned starts it) when u may see the title; found false: no pin.
+func (d Deps) PinnedLink(ctx context.Context, u addonkit.User, kind string, tmdbID int64) (link string, found bool, err error) {
+	_, pin, has, err := d.visiblePin(ctx, u, kind, tmdbID)
+	if err != nil || !has {
+		return "", false, err
+	}
+	link, _, err = pinLink(pin)
+	if err != nil {
+		return "", false, fmt.Errorf("pinned link: %w", err)
+	}
+	return link, true, nil
+}
+
+// visiblePin is the tracked title's pin when u may see the title; has
+// false: the title is untracked, hidden from u, or has no pin.
+func (d Deps) visiblePin(ctx context.Context, u addonkit.User, kind string, tmdbID int64) (tracking.Title, pinned.Pin, bool, error) {
+	if d.Pins == nil || d.Pins.Tracking == nil || d.Library == nil {
+		return tracking.Title{}, pinned.Pin{}, false, nil
+	}
+	t, tracked, err := d.Pins.Tracking.TitleByTMDB(ctx, kind, tmdbID)
+	if err != nil {
+		return tracking.Title{}, pinned.Pin{}, false, fmt.Errorf("pinned title: %w", err)
+	}
+	if !tracked {
+		return tracking.Title{}, pinned.Pin{}, false, nil // nobody pins an untracked title
+	}
+	ok, err := titleVisible(ctx, d.Library, u, t)
+	if err != nil {
+		return tracking.Title{}, pinned.Pin{}, false, fmt.Errorf("pinned gate: %w", err)
+	}
+	if !ok {
+		return tracking.Title{}, pinned.Pin{}, false, nil // a hidden title is not told apart
+	}
+	pin, has, err := d.Pins.ByTitle(ctx, t.ID)
+	if err != nil {
+		return tracking.Title{}, pinned.Pin{}, false, fmt.Errorf("pinned get: %w", err)
+	}
+	return t, pin, has, nil
 }

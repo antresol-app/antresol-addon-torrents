@@ -27,6 +27,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/admin"
 	"github.com/antresol-app/antresol-addon-torrents/internal/boot"
 	"github.com/antresol-app/antresol-addon-torrents/internal/channelfetch"
+	"github.com/antresol-app/antresol-addon-torrents/internal/choice"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/find"
@@ -237,7 +238,7 @@ func main() {
 				Approve: core.ApproveRequests, Added: pusher.Changed, AnimeSeasons: svc.Acq.AnimeSeasons,
 				SeriesRest: func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error) {
 					return svc.Acq.SeriesRest(ctx, tmdbID, restExtras)
-				}}
+				}, Choices: &choice.Store{DB: b.DB}, ReleaseEpisodes: svc.Acq.ReleaseEpisodes}
 			files, stats := find.Admin(fd)
 			adminAPI.set(admin.Routes(admin.Deps{
 				Acquire: svc.Acq, Sources: svc.Sources, Settings: svc.Settings, NoSeed: svc.NoSeed,
@@ -260,6 +261,7 @@ func main() {
 				Seasons:     svc.Acq.Seasons,
 				Have:        coreadapt.Library{C: core}.HaveEpisodes,
 				PlayPinned:  ad.PlayPinned,
+				PinnedLink:  ad.PinnedLink,
 				Watch:       wd.Watch,
 				WatchError:  watch.WriteError,
 			})

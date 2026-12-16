@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
+	"github.com/antresol-app/antresol-addon-torrents/internal/choice"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol/addonkit"
@@ -78,6 +79,16 @@ type Deps struct {
 	// acquisitions of the series' rest (each asks a tracker for its release),
 	// across titles: 0 = 2 s, negative = none (tests).
 	RestPause time.Duration
+	// Choices (optional) keeps the releases chosen to watch a title by: a
+	// stream of a release chosen by hand is kept as the household's
+	// default and the profile's own choice, and a stream asked for without
+	// a release plays the profile's own choice, else the default, when it
+	// holds the episode (choices.go). nil: the server picks every time.
+	Choices *choice.Store
+	// ReleaseEpisodes (optional) are the episodes a series' torrent holds
+	// (acquire.Service.ReleaseEpisodes), kept with a choice; without it a
+	// series' choice holds none and is never used.
+	ReleaseEpisodes func(ctx context.Context, tmdbID, defaultSeason int, ih string) [][2]int
 }
 
 // Register adds the adults' routes to mux (the /api/ routes served once

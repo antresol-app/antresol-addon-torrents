@@ -43,7 +43,7 @@ func versions(t *testing.T, d *sql.DB) []int {
 // table is referenced (a follow of user 42 goes in with no users table).
 func TestStore_MigratesFresh(t *testing.T) {
 	d := open(t, filepath.Join(t.TempDir(), "torrents.db"))
-	if got, want := versions(t, d), []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}; !slices.Equal(got, want) {
+	if got, want := versions(t, d), []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}; !slices.Equal(got, want) {
 		t.Fatalf("versions %v, want %v", got, want)
 	}
 	for _, tbl := range []string{"torrents", "torrent_pieces", "sources", "acquisitions", "follows", "release_attempts", "release_switch_failures", "pinned_releases"} {
@@ -113,6 +113,21 @@ func TestStore_MigratesFresh(t *testing.T) {
 	if _, err := d.Exec(`INSERT INTO download_history (infohash, kind, title, ended_at, end_reason) VALUES ('ab', 'movie', 'Матрица', 'x', 'removed')`); err == nil {
 		t.Fatal("one history row per infohash")
 	}
+	// 0020: the household's default release of a title ('' profile) and
+	// each profile's own, one row each
+	if _, err := d.Exec(`INSERT INTO release_choices (kind, tmdb_id, link, chosen_at) VALUES ('series', 86831, 'magnet:?xt=urn:btih:ab', 'x')`); err != nil {
+		t.Fatalf("default choice: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO release_choices (kind, tmdb_id, user_uid, link, chosen_at) VALUES ('series', 86831, 'u1', 'magnet:?xt=urn:btih:cd', 'x')`); err != nil {
+		t.Fatalf("own choice: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO release_choices (kind, tmdb_id, user_uid, link, chosen_at) VALUES ('series', 86831, '', 'magnet:?xt=urn:btih:ef', 'y')`); err == nil {
+		t.Fatal("one default per title")
+	}
+	var eps string
+	if err := d.QueryRow(`SELECT episodes_json FROM release_choices WHERE user_uid=''`).Scan(&eps); err != nil || eps != "[]" {
+		t.Fatalf("episodes default %q %v", eps, err)
+	}
 	var fk int
 	if err := d.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys %d %v", fk, err)
@@ -135,7 +150,7 @@ func TestStore_Reopen(t *testing.T) {
 	}
 	d.Close()
 	d = open(t, p)
-	if got := versions(t, d); len(got) != 19 {
+	if got := versions(t, d); len(got) != 20 {
 		t.Fatalf("versions %v", got)
 	}
 	var n int

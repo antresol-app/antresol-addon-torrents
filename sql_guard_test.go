@@ -26,7 +26,7 @@ var coreTableSQL = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|INTO|UPDATE(?:\s+OR\s+
 	`notify_addon_prefs|notify_events|notify_prefs|notify_seen|notify_state|notify_verify_log)\b`)
 
 // sqlGuarded are the packages that reach the core only through addonkit.
-var sqlGuarded = []string{"acquire", "indexer", "torrent", "organize", "admin", "holds", "importer", "boot", "watch", "coreadapt", "find", "libraryhooks", "follow", "pinned", "followapi", "trackinghooks", "studios", "migrate", "migrateapi"}
+var sqlGuarded = []string{"acquire", "indexer", "torrent", "organize", "admin", "holds", "importer", "boot", "watch", "coreadapt", "find", "libraryhooks", "follow", "pinned", "followapi", "trackinghooks", "studios", "migrate", "migrateapi", "choice"}
 
 // sqlAllowed are the only core-table literals a guarded package may hold,
 // by file (relative to internal/): the importer's reads of its snapshot of

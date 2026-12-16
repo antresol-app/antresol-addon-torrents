@@ -73,9 +73,24 @@ func (h *handlers) acquireAs(ctx context.Context, u addonkit.User, mine []string
 		req.Files = nil
 		req.CheckLink = true
 	}
+	chosen := h.chosenStream(req)
+	applied := false
+	if !chosen {
+		req, applied = h.applyChoice(ctx, u, req)
+	}
 	res, err := h.Acquire.Acquire(ctx, req)
+	if err != nil && applied && ctx.Err() == nil {
+		// the release chosen before is gone or has nobody to share it: the
+		// server picks, as it did before anyone chose
+		slog.Info("find: the chosen release did not start, the server picks", "kind", req.Kind, "tmdbId", req.TMDBID, "err", err)
+		req.ReleaseLink, req.SourceID = "", 0
+		res, err = h.Acquire.Acquire(ctx, req)
+	}
 	if err != nil {
 		return res, err
+	}
+	if chosen {
+		h.recordChoice(ctx, u, req, res)
 	}
 	if h.Added != nil {
 		h.Added()

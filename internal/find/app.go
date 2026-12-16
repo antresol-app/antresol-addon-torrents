@@ -72,6 +72,10 @@ type AppDeps struct {
 	// (followapi.Deps.PlayPinned); found false: there is none. nil: the
 	// server's own pick always.
 	PlayPinned func(ctx context.Context, u addonkit.User, kind string, tmdbID int64, season, episode int) (id string, found bool, err error)
+	// PinnedLink is the link of the title's pinned release u may see
+	// (followapi.Deps.PinnedLink): «Смотреть сейчас»'s list of releases
+	// marks it as the one the title plays. nil: no pin is marked.
+	PinnedLink func(ctx context.Context, u addonkit.User, kind string, tmdbID int64) (link string, found bool, err error)
 	// Watch registers a started stream's file as the profile's input
 	// (watch.Deps.Watch), and WatchError writes its errors.
 	Watch      func(ctx context.Context, u addonkit.User, ih string, idx int) (string, error)
@@ -444,6 +448,10 @@ func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in app
 		return
 	}
 	resp = mineResponse(resp, mine)
+	current := ""
+	if in.Way == wayWatch {
+		current = h.currentLink(r, in.Kind, in.TMDBID, season, episode)
+	}
 	rows := []appRow{}
 	if in.Way == wayKeep {
 		// the server's pick in the quality asked, as «Скачать» of the web page
@@ -472,9 +480,16 @@ func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in app
 		if link == "" {
 			continue // nothing to start it by
 		}
-		rows = append(rows, releaseRow(r, rel.Info.Resolution, rel.Info.HDR, rel.Info.Codec, rel.Info.Source, rel.Info.IsSeasonPack,
+		row := releaseRow(r, rel.Info.Resolution, rel.Info.HDR, rel.Info.Codec, rel.Info.Source, rel.Info.IsSeasonPack,
 			rel.Info.Audio, rel.Info.Subs, rel.Info.Studios, rel.Size, rel.Seeders, rel.SourceName, rel.Title,
-			appRef{K: refRelease, S: season, E: episode, Q: quality, L: link, Src: rel.SourceID, A: all}))
+			appRef{K: refRelease, S: season, E: episode, Q: quality, L: link, Src: rel.SourceID, A: all})
+		if current != "" && link == current {
+			// the release the title plays: marked, and first
+			row.Current, current = true, ""
+			rows = append([]appRow{row}, rows...)
+			continue
+		}
+		rows = append(rows, row)
 	}
 	note := ""
 	if in.Way == wayWatch {
@@ -603,6 +618,30 @@ func sizeText(r *http.Request, n int64) string {
 	return num + " " + tr(r, units[i])
 }
 
+// currentLink is the link of the release «Смотреть сейчас» plays for the
+// profile of r without a choice: its own chosen release, else the
+// household's pin, else the household's default (each only when it holds
+// the episode; the pin is taken as holding it); "" for none.
+func (h *appHandlers) currentLink(r *http.Request, kind string, tmdbID, season, episode int) string {
+	ctx, u := r.Context(), user(r)
+	if h.Choices != nil {
+		if c, ok, err := h.Choices.Own(ctx, kind, tmdbID, u.UID, season, episode); err == nil && ok {
+			return c.Link
+		}
+	}
+	if h.d.PinnedLink != nil {
+		if link, ok, err := h.d.PinnedLink(ctx, u, kind, int64(tmdbID)); err == nil && ok {
+			return link
+		}
+	}
+	if h.Choices != nil {
+		if c, ok, err := h.Choices.Default(ctx, kind, tmdbID, season, episode); err == nil && ok {
+			return c.Link
+		}
+	}
+	return ""
+}
+
 // --- the run ---
 
 // POST /api/app/run: «Смотреть сейчас» streams a release (the pinned one,
@@ -658,7 +697,9 @@ func (h *appHandlers) runWatch(w http.ResponseWriter, r *http.Request, in appCal
 	}
 	u := user(r)
 	ctx := r.Context()
-	if link == "" && h.d.PlayPinned != nil {
+	// the profile's own chosen release wins over the household's pin; the
+	// pin over the household's default (acquireAs plays either)
+	if link == "" && h.d.PlayPinned != nil && !h.ownChoice(ctx, u, in.Kind, in.TMDBID, season, episode) {
 		id, found, err := h.d.PlayPinned(ctx, u, in.Kind, int64(in.TMDBID), season, episode)
 		if err != nil {
 			h.watchErr(w, r, err)
