@@ -1,3 +1,7 @@
+## Core 0.8.55 or later
+
+- The addon now needs core 0.8.55 or later (minCore), the first release that carries the anime season mapping the addon takes from the core.
+
 ## The release a title plays from
 
 - A release chosen by hand in «Смотреть сейчас» is remembered for the title: it is that profile's own choice and the household's default. The apps' next episode and a quick «Смотреть сейчас» play it while it holds the episode: a profile's own choice first, then the household's pinned release, then the default; the list of releases marks it and puts it first. A remembered release that no longer starts falls back to the server's pick. Downloads do not change it.
