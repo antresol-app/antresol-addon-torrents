@@ -3,6 +3,7 @@ package acquire
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -299,6 +300,45 @@ func TestWatchTitle(t *testing.T) {
 	}
 	if _, _, _, _, ok := e.svc.WatchTitle(context.Background(), ihStream, "x.mkv"); ok {
 		t.Fatal("no acquisition")
+	}
+}
+
+// WatchTitle of a pack first streamed for episode 1: another file of it is
+// its own episode, not the acquisition's (a stream of E02 was told to the
+// core as E01); a file that names no episode keeps the acquisition's.
+func TestWatchTitle_PackFirstAskedForAnEpisode(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.svc.o.DB.Exec(`INSERT INTO acquisitions (infohash, kind, tmdb_id, title, season, episode) VALUES (?, 'series', 86831, 'Love, Death & Robots', 1, 1)`, ihLib); err != nil {
+		t.Fatal(err)
+	}
+	_, _, season, ep, ok := e.svc.WatchTitle(context.Background(), ihLib, "Love.Death.And.Robots.S01.COMPLETE.720p/Love.Death.And.Robots.S01E02.720p.WEB.x264.mkv")
+	if !ok || season != 1 || ep != 2 {
+		t.Fatalf("E02 of the pack: S%dE%d %v", season, ep, ok)
+	}
+	_, _, season, ep, _ = e.svc.WatchTitle(context.Background(), ihLib, "Love.Death.And.Robots.S01.COMPLETE.720p/Sample.mkv")
+	if season != 1 || ep != 1 {
+		t.Fatalf("a file naming no episode: S%dE%d", season, ep)
+	}
+}
+
+// ReleaseEpisodes: the episodes the videos of a torrent name, sorted, each
+// once (a two-episode file counts both); subtitles and samples add none.
+func TestReleaseEpisodes(t *testing.T) {
+	e := newEnv(t)
+	h := e.eng.put(torrent.Status{InfoHash: ihStream, Mode: torrent.ModeStream})
+	h.files = []torrent.FileInfo{
+		{Index: 0, Path: "Show.S01/Show.S01E03.mkv", Size: 100},
+		{Index: 1, Path: "Show.S01/Show.S01E01-E02.mkv", Size: 100},
+		{Index: 2, Path: "Show.S01/Show.S01E03.srt", Size: 1},
+		{Index: 3, Path: "Show.S01/Show.S01E03.rus.mkv", Size: 100},
+		{Index: 4, Path: "Show.S01/Season 2/Show.S02E01.mkv", Size: 100},
+	}
+	got := e.svc.ReleaseEpisodes(context.Background(), 42, 1, strings.ToUpper(ihStream))
+	if want := [][2]int{{1, 1}, {1, 2}, {1, 3}, {2, 1}}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("%v, want %v", got, want)
+	}
+	if got := e.svc.ReleaseEpisodes(context.Background(), 42, 1, ihLib); got != nil {
+		t.Fatalf("a torrent the engine lacks: %v", got)
 	}
 }
 
