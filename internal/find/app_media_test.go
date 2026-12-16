@@ -45,6 +45,7 @@ type searchAnswer struct {
 		Ref, Way, Label, Title, Detail, Poster string
 		LibraryItemID                          int64  `json:"libraryItemId"`
 		LibraryKind                            string `json:"libraryKind"`
+		Art                                    string
 	} `json:"cards"`
 }
 
@@ -112,7 +113,7 @@ func TestAppSearch_KindBooksCards(t *testing.T) {
 	}
 	c := a.Cards[0]
 	if c.Way != "keep" || c.Label != "Добавить" || c.Title != "Преступление и наказание" || c.Detail != "Фёдор Достоевский · 1866" ||
-		c.Poster != "https://covers.example/b/id/1-L.jpg" || c.LibraryItemID != 41 || c.LibraryKind != "book" || c.Ref == "" {
+		c.Poster != "https://covers.example/b/id/1-L.jpg" || c.LibraryItemID != 41 || c.LibraryKind != "book" || c.Art != "portrait" || c.Ref == "" {
 		t.Fatalf("card 0: %+v", c)
 	}
 	// not in the library: no item, no kind; the byline is what there is
@@ -129,7 +130,7 @@ func TestAppSearch_KindBooksCards(t *testing.T) {
 	for k := range raw.Cards[1] {
 		keys = append(keys, k)
 	}
-	if len(keys) != 5 {
+	if len(keys) != 6 {
 		t.Fatalf("card 1 fields: %v", raw.Cards[1])
 	}
 	// the card's ref is a work of both kinds
@@ -155,7 +156,7 @@ func TestAppSearch_KindAudiobookAndMusic(t *testing.T) {
 	}
 	e.acq.mediaAsked = nil
 	_, _, a = e.search(t, "q=x&kind=music", adultU)
-	if len(a.Cards) != 1 || a.Cards[0].LibraryKind != "album" || e.acq.mediaAsked[0] != "music:x" {
+	if len(a.Cards) != 1 || a.Cards[0].LibraryKind != "album" || a.Cards[0].Art != "square" || e.acq.mediaAsked[0] != "music:x" {
 		t.Fatalf("music: %+v %v", a.Cards, e.acq.mediaAsked)
 	}
 	if m, _ := parseMediaRef(a.Cards[0].Ref); strings.Join(m.Ks, ",") != "music" {

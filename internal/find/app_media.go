@@ -66,6 +66,9 @@ type appCard struct {
 	// LibraryKind is the page that opens it: album, book or audiobook.
 	LibraryItemID int64  `json:"libraryItemId,omitempty"`
 	LibraryKind   string `json:"libraryKind,omitempty"`
+	// Art: the poster's shape, "portrait" (a book's cover) or "square" (an
+	// album's); none: the apps' wide frame
+	Art string `json:"art,omitempty"`
 }
 
 // searchByKind answers the kinds asked: titles of video, cards of the rest.
@@ -134,7 +137,7 @@ func (h *appHandlers) mediaCards(r *http.Request, kinds []string) ([]appCard, er
 		}
 		ref := mediaRef{K: refCard, Ks: kinds, X: c.ExtID, T: title, A: c.Subtitle, Y: c.Year, Al: c.Aliases, P: c.Poster}
 		card := appCard{Ref: ref.trimmed().encode(), Way: wayKeep, Label: tr(r, "Добавить"), Title: title,
-			Detail: byline(c.Subtitle, c.Year), Poster: c.Poster}
+			Detail: byline(c.Subtitle, c.Year), Poster: c.Poster, Art: artOf(kinds[0])}
 		if c.InLibrary && c.LibraryItemID != nil && *c.LibraryItemID > 0 {
 			card.LibraryItemID, card.LibraryKind = *c.LibraryItemID, libraryKind(c.Kind)
 		}
@@ -153,6 +156,14 @@ func byline(who string, year int) string {
 		parts = append(parts, strconv.Itoa(year))
 	}
 	return strings.Join(parts, " · ")
+}
+
+// artOf is the shape of a kind's cover.
+func artOf(kind string) string {
+	if kind == acquire.KindMusic {
+		return "square"
+	}
+	return "portrait"
 }
 
 // libraryKind is the library page of a found kind (the web's cardHref).
