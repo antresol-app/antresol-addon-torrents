@@ -10,6 +10,13 @@ func init() {
 		"Смотреть сейчас":  "Watch Now",
 		"Скачать":          "Download",
 		"Найти и добавить": "Find and Add",
+		// the search's cards of music, books and audiobooks
+		"Добавить":             "Add",
+		"Что добавить":         "What to Add",
+		"Книга":                "Book",
+		"Аудиокнига":           "Audiobook",
+		"Альбом":               "Album",
+		"Antresol выберет сам": "Antresol picks it",
 		// the steps
 		"Сезон %d":           "Season %d",
 		"Серия %d":           "Episode %d",

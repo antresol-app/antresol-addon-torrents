@@ -8,10 +8,14 @@ package find
 // the progress and the watch are the services behind the web routes.
 //
 //	GET  /api/app                   the ways and the search this addon offers (404: none)
-//	GET  /api/app/search?q=         titles to add or watch ({titles})
+//	GET  /api/app/search?q=[&kind=] titles to add or watch ({titles}); with
+//	                                kind, of those kinds: titles for video,
+//	                                cards for music, book, audiobook
+//	                                ({titles, cards}; app_media.go)
 //	POST /api/app/step              one step of a way's choice ({title, rows, note, empty})
 //	POST /api/app/run               start a way ({input}, {done}, {pick})
-//	GET  /api/app/state?kind&tmdbId[&season]   the ways' progress ({ways})
+//	GET  /api/app/state?kind&tmdbId[&season]   the ways' progress ({ways});
+//	                                ?ref= of a card: none
 //	POST /api/app/cancel            stop a way's download ({done})
 //
 // A row's ref is opaque to the app: it carries what the next step or the run
@@ -179,14 +183,29 @@ type appTitle struct {
 	LibraryItemID *int64 `json:"libraryItemId,omitempty"`
 }
 
-// GET /api/app/search?q=: the movies and series TMDB knows by that name, in
-// the profile's language.
+// GET /api/app/search?q=[&kind=]: the movies and series TMDB knows by that
+// name, in the profile's language; with kind, what those kinds have
+// (searchKinds).
 func (h *appHandlers) search(w http.ResponseWriter, r *http.Request) {
-	ctx := tmdb.WithLanguage(r.Context(), i18n.TMDB(i18n.FromContext(r.Context())))
-	cs, err := h.Acquire.Discover(ctx, r.URL.Query().Get("q"))
+	if kinds := searchKinds(r.URL.Query().Get("kind")); kinds != nil {
+		h.searchByKind(w, r, kinds)
+		return
+	}
+	out, err := h.videoTitles(r)
 	if err != nil {
 		httpx.AcquireErr(w, r, "find", "app search", err)
 		return
+	}
+	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"titles": out})
+}
+
+// videoTitles are the movies and series TMDB knows by the query, in the
+// profile's language.
+func (h *appHandlers) videoTitles(r *http.Request) ([]appTitle, error) {
+	ctx := tmdb.WithLanguage(r.Context(), i18n.TMDB(i18n.FromContext(r.Context())))
+	cs, err := h.Acquire.Discover(ctx, r.URL.Query().Get("q"))
+	if err != nil {
+		return nil, err
 	}
 	out := make([]appTitle, 0, len(cs))
 	for _, c := range cs {
@@ -200,7 +219,7 @@ func (h *appHandlers) search(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, t)
 	}
-	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"titles": out})
+	return out, nil
 }
 
 // --- the refs ---
@@ -303,6 +322,12 @@ func (h *appHandlers) readCall(w http.ResponseWriter, r *http.Request) (appCall,
 	if !httpx.Decode(w, r, &in) {
 		return in, nil, false
 	}
+	return h.checkCall(w, r, in)
+}
+
+// checkCall checks a title's call (not a card's: readAny); false: the
+// answer is written.
+func (h *appHandlers) checkCall(w http.ResponseWriter, r *http.Request, in appCall) (appCall, *appRef, bool) {
 	if in.Way != wayWatch && in.Way != wayKeep {
 		httpx.WriteErr(w, r, http.StatusNotFound, "Не найдено") // the way is gone: the app asks again what there is
 		return in, nil, false
@@ -348,7 +373,15 @@ type appStep struct {
 // episode) unless the call names them; then the way's own step: the quality
 // of a download, and the releases.
 func (h *appHandlers) step(w http.ResponseWriter, r *http.Request) {
-	in, ref, ok := h.readCall(w, r)
+	in, card, ok := h.readAny(w, r)
+	if !ok {
+		return
+	}
+	if card != nil {
+		h.mediaStep(w, r, *card)
+		return
+	}
+	in, ref, ok := h.checkCall(w, r, in)
 	if !ok {
 		return
 	}
@@ -668,7 +701,15 @@ func (h *appHandlers) currentLink(r *http.Request, kind string, tmdbID, season, 
 // input of its file; «Скачать» downloads one to the server. «quick» starts
 // without a choice, or says {"pick": true} when it needs one.
 func (h *appHandlers) run(w http.ResponseWriter, r *http.Request) {
-	in, ref, ok := h.readCall(w, r)
+	in, card, ok := h.readAny(w, r)
+	if !ok {
+		return
+	}
+	if card != nil {
+		h.mediaRun(w, r, *card)
+		return
+	}
+	in, ref, ok := h.checkCall(w, r, in)
 	if !ok {
 		return
 	}
@@ -936,6 +977,16 @@ func titleOf(w http.ResponseWriter, r *http.Request) (kind string, tmdbID, seaso
 // GET /api/app/state?kind&tmdbId[&season]: the download's ring: how far it
 // is, and that it can be stopped.
 func (h *appHandlers) state(w http.ResponseWriter, r *http.Request) {
+	if ref := r.URL.Query().Get("ref"); ref != "" {
+		// a search card's (?ref=): its download draws no ring, every way is
+		// idle (the card's own libraryItemId says what the library has)
+		if _, ok := parseMediaRef(ref); !ok {
+			httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
+			return
+		}
+		addonkit.WriteJSON(w, http.StatusOK, map[string]any{"ways": map[string]appWayState{}})
+		return
+	}
 	kind, tmdbID, season, ok := titleOf(w, r)
 	if !ok {
 		return
@@ -965,7 +1016,16 @@ func (h *appHandlers) state(w http.ResponseWriter, r *http.Request) {
 // POST /api/app/cancel {way, kind, tmdbId[, season]}: the title's unfinished
 // downloads stop (finished ones stay).
 func (h *appHandlers) cancel(w http.ResponseWriter, r *http.Request) {
-	in, _, ok := h.readCall(w, r)
+	in, card, ok := h.readAny(w, r)
+	if !ok {
+		return
+	}
+	if card != nil {
+		// a card's download shows no ring (state), so there is nothing it stops
+		addonkit.WriteJSON(w, http.StatusOK, map[string]string{"done": tr(r, "Нечего отменять")})
+		return
+	}
+	in, _, ok = h.checkCall(w, r, in)
 	if !ok {
 		return
 	}

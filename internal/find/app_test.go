@@ -30,6 +30,11 @@ type appAcq struct {
 	// of a season's download per TitleProgress (a season not here has none)
 	failSeasons map[int]bool
 	progress    map[int]string
+	// media: what the catalog finds (DiscoverMedia), mediaErr its
+	// failure; mediaAsked the kinds it was asked for
+	media      []acquire.Candidate
+	mediaErr   error
+	mediaAsked []string
 }
 
 func (a *appAcq) TitleProgress(ctx context.Context, kind string, tmdbID, season int) (acquire.TitleProgress, bool) {
