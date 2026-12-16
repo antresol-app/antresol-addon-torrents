@@ -548,6 +548,10 @@ func releaseRow(r *http.Request, resolution int, hdr bool, codec, source string,
 	if seasonPack {
 		badges = append(badges, tr(r, "весь сезон"))
 	}
+	if indexer.DolbyVisionOnly(title) {
+		// profile 5: green and purple without Dolby Vision (the core refuses it there)
+		badges = append(badges, tr(r, "Только Dolby Vision"))
+	}
 	badges = append(badges, audio...)
 	if b := subsBadge(r, subs); b != "" {
 		badges = append(badges, b)

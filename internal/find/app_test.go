@@ -359,7 +359,7 @@ func TestApp_Step_ReleaseRows(t *testing.T) {
 	good.Result.Size = 13198428365 // 12,3 GiB
 	good.Result.Magnet = "magnet:?xt=urn:btih:aaaa"
 	pack := indexer.ScoredRelease{SourceID: 4, SourceName: "Трекер", Info: release.Info{Resolution: 2160, IsSeasonPack: true, Subs: []string{"sub"}}}
-	pack.Result.Title = "Фильм 4K пакет"
+	pack.Result.Title = "Фильм 4K пакет DV"
 	pack.Result.Link = "http://t/p.torrent"
 	bare := indexer.ScoredRelease{SourceID: 5, SourceName: "Другой"}
 	bare.Result.Title = "Совсем без пометок, очень длинное название раздачи, которое надо обрезать, потому что оно не помещается в строку"
@@ -379,7 +379,7 @@ func TestApp_Step_ReleaseRows(t *testing.T) {
 		strings.Join(r.Badges, "|") != "WEB-DL|Dub|Субтитры: RU" {
 		t.Fatalf("row 0: %+v", r)
 	}
-	if s.Rows[1].Label != "4K" || strings.Join(s.Rows[1].Badges, "|") != "весь сезон|Субтитры" {
+	if s.Rows[1].Label != "4K" || strings.Join(s.Rows[1].Badges, "|") != "весь сезон|Только Dolby Vision|Субтитры" {
 		t.Fatalf("row 1: %+v", s.Rows[1])
 	}
 	if !strings.HasSuffix(s.Rows[2].Label, "…") || len([]rune(s.Rows[2].Label)) != 80 || s.Rows[2].Detail != "Другой · Раздают: 0" {

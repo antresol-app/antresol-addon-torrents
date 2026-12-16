@@ -179,6 +179,10 @@ func Score(r Result, info release.Info, want Wanted, p Prefs) (int, []string) {
 		score += 25 * origW / 10
 		reasons = append(reasons, "оригинальная дорожка")
 	}
+	if DolbyVisionOnly(r.Title) {
+		score -= dolbyVisionPenalty
+		reasons = append(reasons, "только Dolby Vision: не на всех экранах")
+	}
 	switch info.Source {
 	case "Remux", "BluRay", "WEB-DL":
 		score += 5
