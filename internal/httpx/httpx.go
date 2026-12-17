@@ -64,12 +64,13 @@ func IDParam(w http.ResponseWriter, r *http.Request, name string) (int64, bool) 
 func Adults(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, ok := addonkit.UserFrom(r)
+		// the refusal too is in the profile's language
+		if ok && u.Lang != "" {
+			r = r.WithContext(i18n.WithLanguage(r.Context(), u.Lang))
+		}
 		if !ok || u.IsKid {
 			WriteErr(w, r, http.StatusForbidden, "Недоступно в детском профиле")
 			return
-		}
-		if u.Lang != "" {
-			r = r.WithContext(i18n.WithLanguage(r.Context(), u.Lang))
 		}
 		next.ServeHTTP(w, r)
 	})
