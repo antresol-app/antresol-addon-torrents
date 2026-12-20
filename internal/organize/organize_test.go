@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -551,5 +552,39 @@ func TestOrganizeDashNumberedAnimeEpisodes(t *testing.T) {
 	if len(paths) != 2 || paths[0] != filepath.Join(series, "Шоу", "Season 01", "Шоу - S01E08.mkv") ||
 		!strings.Contains(paths[1], "S01E09") {
 		t.Fatalf("paths %v", paths)
+	}
+}
+
+// «Доктор Хаус 01-07.mkv»: season and episode joined by a dash, every file
+// of the torrent so with one season; anime ranges («01-02», «03-04») stay
+// ranges, and a lone file is not read this way.
+func TestOrganizeSeasonDashEpisode(t *testing.T) {
+	root := t.TempDir()
+	var srcs []string
+	for _, n := range []string{"01", "02", "13"} {
+		srcs = append(srcs, writeFile(t, root, "t/Сезон 1 (BDRip 1080)/Доктор Хаус 01-"+n+".mkv", n))
+	}
+	series := filepath.Join(root, "series")
+	paths, err := Organize(context.Background(), Job{
+		Kind: library.KindSeries, Title: "Доктор Хаус", TMDBID: 1408, Season: 1,
+		Files: fileInfos(srcs...), SeriesDir: series,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(series, "Доктор Хаус", "Season 01")
+	want := []string{filepath.Join(dir, "Доктор Хаус - S01E01.mkv"), filepath.Join(dir, "Доктор Хаус - S01E02.mkv"), filepath.Join(dir, "Доктор Хаус - S01E13.mkv")}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("paths %v", paths)
+	}
+
+	if s, e := seasonDash(File{Path: "Show 01-02.mkv"}, []File{{Path: "Show 01-02.mkv"}, {Path: "Show 03-04.mkv"}}); e != 0 {
+		t.Fatalf("ranges read as season %d episode %d", s, e)
+	}
+	if _, e := seasonDash(File{Path: "Show 01-05.mkv"}, []File{{Path: "Show 01-05.mkv"}}); e != 0 {
+		t.Fatal("a lone file read as season-episode")
+	}
+	if got := SeriesEpisodes([]string{"a/Доктор Хаус 02-03.mkv", "a/Доктор Хаус 02-04.mkv"}, 2, 0, nil); len(got) != 2 || got[0] != [3]int{2, 3, 3} {
+		t.Fatalf("SeriesEpisodes %v", got)
 	}
 }

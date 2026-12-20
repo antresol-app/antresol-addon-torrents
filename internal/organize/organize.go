@@ -101,9 +101,12 @@ type Job struct {
 var videoExt = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".mov": true, ".webm": true, ".ts": true, ".m2ts": true}
 
 var (
-	reSample  = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])(sample|trailer|teaser)([^\p{L}\p{N}]|$)`)
-	rePart    = regexp.MustCompile(`(?i)[\s._-]*(?:cd|disc|disk|part|pt)[\s._-]?(\d{1,2})$`)
-	reLeadNum = regexp.MustCompile(`^\s*(\d{1,3})(?:[^\p{L}\p{N}]|$)`)
+	reSample = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])(sample|trailer|teaser)([^\p{L}\p{N}]|$)`)
+	rePart   = regexp.MustCompile(`(?i)[\s._-]*(?:cd|disc|disk|part|pt)[\s._-]?(\d{1,2})$`)
+	// «Доктор Хаус 01-07», «Show.02-13»: a season and an episode joined by
+	// a dash at the end of the name (seasonDash)
+	reSeasonDash = regexp.MustCompile(`(?:^|[\s._])(\d{1,2})-(\d{1,3})$`)
+	reLeadNum    = regexp.MustCompile(`^\s*(\d{1,3})(?:[^\p{L}\p{N}]|$)`)
 )
 
 // LeadNumber reads a leading number of a file name ("03. Название.mkv").
@@ -205,7 +208,7 @@ func plan(j Job) ([]placement, error) {
 		seen := map[string]bool{}
 		had := 0
 		for _, f := range videos {
-			season, ep, end := episodeOf(f, j, len(videos))
+			season, ep, end := episodeOf(f, j, videos)
 			if ep == 0 {
 				continue // cannot tell which episode this is
 			}
@@ -316,7 +319,8 @@ func movieParts(videos []File) []File {
 // episodeOf finds season/episode of a file: SxxEyy in its name, else a
 // leading number ("03. Название.mkv") in a season pack, else the request
 // when the torrent has a single video.
-func episodeOf(f File, j Job, videos int) (season, ep, end int) {
+func episodeOf(f File, j Job, all []File) (season, ep, end int) {
+	videos := len(all)
 	base := filepath.Base(f.Path)
 	info := release.Parse(base)
 	season, ep, end = info.Season, info.Episode, info.EpisodeEnd
@@ -340,6 +344,12 @@ func episodeOf(f File, j Job, videos int) (season, ep, end int) {
 		}
 	}
 	if ep == 0 {
+		if se, e := seasonDash(f, all); e > 0 {
+			// «Доктор Хаус 01-07.mkv»
+			return j.Seasons.Range(se, e, 0)
+		}
+	}
+	if ep == 0 {
 		// «[Group] Show - 08 [1080p]»: the number the pinned release
 		// counted the file by (dashep.DashEpisodes, shared)
 		if first, last := dashep.DashEpisodes(base); first > 0 {
@@ -360,6 +370,38 @@ func episodeOf(f File, j Job, videos int) (season, ep, end int) {
 	return j.Seasons.Range(season, ep, end)
 }
 
+// seasonDash reads «<season>-<episode>» at the end of the file's name
+// (reSeasonDash) when every video of the torrent ends so, all with one
+// season and no episode twice; otherwise («01-02», «03-04») the dash is as
+// likely an episode range, and one file alone does not tell.
+func seasonDash(f File, all []File) (season, ep int) {
+	if len(all) < 2 {
+		return 0, 0
+	}
+	read := func(p string) (int, int, bool) {
+		base := filepath.Base(p)
+		m := reSeasonDash.FindStringSubmatch(strings.TrimSuffix(base, filepath.Ext(base)))
+		if m == nil {
+			return 0, 0, false
+		}
+		s, _ := strconv.Atoi(m[1])
+		e, _ := strconv.Atoi(m[2])
+		return s, e, s > 0 && e > 0
+	}
+	seen := map[int]bool{}
+	first := -1
+	for _, v := range all {
+		s, e, ok := read(v.Path)
+		if !ok || first >= 0 && s != first || seen[e] {
+			return 0, 0
+		}
+		first = s
+		seen[e] = true
+	}
+	s, e, _ := read(f.Path)
+	return s, e
+}
+
 // SeriesEpisodes are the episodes plan places the video files paths of a
 // series torrent as (episodeOf; season, episode: the request), each
 // {season, first, last}; a file it cannot tell is left out; m: the title's
@@ -375,7 +417,7 @@ func SeriesEpisodes(paths []string, season, episode int, m *animeseason.Map) [][
 	j := Job{Kind: library.KindSeries, Season: season, Episode: episode, Seasons: m}
 	var out [][3]int
 	for _, f := range videos {
-		s, ep, end := episodeOf(f, j, len(videos))
+		s, ep, end := episodeOf(f, j, videos)
 		if ep == 0 {
 			continue
 		}
