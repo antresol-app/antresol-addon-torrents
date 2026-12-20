@@ -947,3 +947,30 @@ func TestSearch404IsEmptyForKeywords(t *testing.T) {
 		t.Fatalf("keywordless search on 404: err = %v, want ErrBadResponse", err)
 	}
 }
+
+// A bot check in place of the login page (as RuTracker's behind Cloudflare,
+// 2026-12-20, also when it comes back 200) is ErrCloudflare, not a missing
+// login form; a page with no form and no check is still the form's error.
+func TestLoginChallengeIsCloudflare(t *testing.T) {
+	page := `<html><head><title>Just a moment...</title></head><body><div id="challenge-platform"></div></body></html>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(page))
+	}))
+	defer srv.Close()
+	def := mustParse(t, formLoginDef)
+	r := &Runner{Def: def, Settings: map[string]string{"sitelink": srv.URL + "/", "username": "alice", "password": "wonder"}, HTTP: newClient(t)}
+	err := r.Login(context.Background())
+	if !errors.Is(err, ErrCloudflare) || errors.Is(err, ErrLoginFailed) {
+		t.Fatalf("challenge page: err = %v", err)
+	}
+
+	page = `<html><head><title>Форум</title></head><body>no form here</body></html>`
+	r = &Runner{Def: def, Settings: r.Settings, HTTP: newClient(t)}
+	err = r.Login(context.Background())
+	if !errors.Is(err, ErrLoginFailed) || !strings.Contains(err.Error(), "нет формы входа") {
+		t.Fatalf("plain page: err = %v", err)
+	}
+	if got := pageHead("a  b\n\tc "+strings.Repeat("я", 10), 9); got != "a b c я" {
+		t.Fatalf("pageHead = %q", got)
+	}
+}

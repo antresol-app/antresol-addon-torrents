@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
@@ -278,6 +279,15 @@ func (r *Runner) formLogin(ctx context.Context, loginURL string, headers map[str
 	}
 	form, err := queryFirst(doc.Selection, formSel)
 	if err != nil || form.Length() == 0 {
+		body := r.text(landing)
+		title := strings.TrimSpace(doc.Find("title").First().Text())
+		r.log().Info("cardigann: no login form", "url", loginURL, "status", landing.status, "solved", landing.solved,
+			"title", title, "head", pageHead(body, 300))
+		if challengePage(body) {
+			// a bot check in place of the page (Cloudflare's, DDoS-Guard's),
+			// FlareSolverr's answer included: no form to look for
+			return fmt.Errorf("%w (%s)", ErrCloudflare, loginURL)
+		}
 		return loginFailed(i18n.Errorf("на странице %s нет формы входа", loginURL))
 	}
 	var pairs []formPair
@@ -539,6 +549,33 @@ func (r *Runner) loginNeeded(resp *response) bool {
 
 // loginFailed: ErrLoginFailed with a user-facing detail (an i18n error,
 // so the detail reads in the request's language).
+// challengePage reports whether body is a bot check's page (challengeMarkers),
+// whatever its status and however it was fetched.
+func challengePage(body string) bool {
+	if len(body) > 64<<10 {
+		body = body[:64<<10]
+	}
+	lower := strings.ToLower(body)
+	for _, m := range challengeMarkers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// pageHead is the start of body, at most n bytes cut at a rune, spaces folded.
+func pageHead(body string, n int) string {
+	body = strings.Join(strings.Fields(body), " ")
+	if len(body) <= n {
+		return body
+	}
+	for n > 0 && !utf8.RuneStart(body[n]) {
+		n--
+	}
+	return body[:n]
+}
+
 func loginFailed(detail error) error { return fmt.Errorf("%w: %w", ErrLoginFailed, detail) }
 
 var errSessionLost = loginFailed(i18n.Errorf("сайт снова просит войти"))
