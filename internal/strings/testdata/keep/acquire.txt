@@ -2,6 +2,8 @@ internal/organize/media.go: (?i)^(?:cd|disc|disk|диск)\s*(\d+)  # disc-folde
 internal/organize/media.go: (?i)(?:^|[\s\(\[\-_.,])[\(\[]?(?:cd|disc|disk|диск)\s*(\d+)[\)\]]?$  # disc-number regex for Russian release names (parser data)
 internal/organize/media.go: (?i)[\(\[]?\s*\b(?:cd|disc|disk|диск)\s*\d+\s*[\)\]]?  # disc-marker regex for Russian release names (parser data)
 internal/organize/organize.go: Без названия  # folder name written into the library on disk (stored metadata, not request UI)
+internal/organize/organize.go: (?i)(?:^|[^\p{L}\p{N}])(\d{1,3})(?:-?[яй])?[\s._]*(?:сер(?:\.|ия)?|эпизод|ser(?:\.|iya|ija|iia|ia))(?:[^\p{L}]|$)  # episode-word regex matched in Russian file names (parser data)
+internal/organize/organize.go: (?i)(?:^|[^\p{L}])(?:сер(?:\.|ия)|эпизод|seriya|serija)[\s._]*№?\s*(\d{1,3})(?:[^\p{N}]|$)  # episode-word regex matched in Russian file names (parser data)
 internal/torrent/holds.go: ошибка записи  # prefix matched in the stored status; the status itself is the key "ошибка записи: %s"
 internal/torrent/liveness.go: пасскей  # phrase matched in a tracker's failure reason (TrackerErrorKind), never shown
 internal/torrent/liveness.go: пасккей  # phrase matched in a tracker's failure reason (TrackerErrorKind), never shown

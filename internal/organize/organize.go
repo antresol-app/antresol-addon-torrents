@@ -330,6 +330,11 @@ func episodeOf(f File, j Job, all []File) (season, ep, end int) {
 		// FileSeason); the request's only when no folder names a season
 		season = FolderSeason(filepath.ToSlash(f.Path))
 		if season == 0 {
+			// «Бандитский Петербург/03. Крах Антибиотика/…»: a pack of
+			// numbered parts, one folder each
+			season = partSeason(f, all)
+		}
+		if season == 0 {
 			season = max(j.Season, 1)
 		}
 	}
@@ -341,6 +346,12 @@ func episodeOf(f File, j Job, all []File) (season, ep, end int) {
 				end = last
 			}
 			return j.Seasons.Range(season, ep, end)
+		}
+	}
+	if ep == 0 {
+		if e := markedEpisode(base); e > 0 {
+			// «Барон (3 сер.)», «5 серия», «Серия 07»
+			return j.Seasons.Range(season, e, 0)
 		}
 	}
 	if ep == 0 {
@@ -368,6 +379,90 @@ func episodeOf(f File, j Job, all []File) (season, ep, end int) {
 		return season, ep, end
 	}
 	return j.Seasons.Range(season, ep, end)
+}
+
+var (
+	// «(3 сер.)», «05 серия», «2-я серия», «12 эпизод», «(1.seriya.iz.5)»;
+	// not «5 серий», «2 серии»: a count
+	reEpisodeWordAfter = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(\d{1,3})(?:-?[яй])?[\s._]*(?:сер(?:\.|ия)?|эпизод|ser(?:\.|iya|ija|iia|ia))(?:[^\p{L}]|$)`)
+	// «Серия 07», «сер. 3», «Эпизод №4», «seriya.7»
+	reEpisodeWordBefore = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:сер(?:\.|ия)|эпизод|seriya|serija)[\s._]*№?\s*(\d{1,3})(?:[^\p{N}]|$)`)
+	// a part's folder: «03. Крах Антибиотика», «Бандитский Петербург-2. Адвокат»,
+	// «BP.4.Arestant.(7.serii.iz.7)»
+	rePartLead  = regexp.MustCompile(`^\s*(\d{1,2})\.\s+\p{L}`)
+	rePartTitle = regexp.MustCompile(`\p{L}\s?[-.]\s?(\d{1,2})\.\s?\p{L}`)
+)
+
+// markedEpisode is the episode a name marks with a word («(3 сер.)»,
+// «Серия 07»); 0 when none or several do.
+func markedEpisode(base string) int {
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	found := 0
+	for _, re := range []*regexp.Regexp{reEpisodeWordAfter, reEpisodeWordBefore} {
+		for _, m := range re.FindAllStringSubmatch(name, -1) {
+			n, _ := strconv.Atoi(m[1])
+			if n == 0 || found > 0 && n != found {
+				return 0
+			}
+			found = n
+		}
+	}
+	return found
+}
+
+// partNumber is the number of a part's folder name (rePartLead,
+// rePartTitle); 0 when it has none.
+func partNumber(dir string) int {
+	for _, re := range []*regexp.Regexp{rePartLead, rePartTitle} {
+		if m := re.FindStringSubmatch(dir); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+	}
+	return 0
+}
+
+// partSeason is the season of f in a pack of numbered parts, each part a
+// folder of its episodes (TMDB counts such parts as seasons): «01. Барон»,
+// «Бандитский Петербург-2. Адвокат»; one folder without a number is part 1
+// when no other is. 0 unless the videos are in two folders or more, each
+// with two videos or more, and every folder has a number of its own: a
+// folder per episode («01. Пилот/x.mkv») is no part.
+func partSeason(f File, all []File) int {
+	count := map[string]int{}
+	for _, v := range all {
+		count[path.Dir(filepath.ToSlash(v.Path))]++
+	}
+	if len(count) < 2 {
+		return 0
+	}
+	num := map[string]int{}
+	used := map[int]bool{}
+	bare := ""
+	for d, n := range count {
+		if n < 2 {
+			return 0
+		}
+		p := partNumber(path.Base(d))
+		switch {
+		case p == 0 && bare != "":
+			return 0 // two folders without a number
+		case p == 0:
+			bare = d
+		case used[p]:
+			return 0
+		default:
+			used[p] = true
+			num[d] = p
+		}
+	}
+	if bare != "" {
+		if used[1] {
+			return 0
+		}
+		num[bare] = 1
+	}
+	return num[path.Dir(filepath.ToSlash(f.Path))]
 }
 
 // seasonDash reads «<season>-<episode>» at the end of the file's name

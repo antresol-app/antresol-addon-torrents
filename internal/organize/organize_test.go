@@ -588,3 +588,64 @@ func TestOrganizeSeasonDashEpisode(t *testing.T) {
 		t.Fatalf("SeriesEpisodes %v", got)
 	}
 }
+
+// A pack of numbered parts, one folder each, episodes marked «(N сер.)»
+// («Бандитский Петербург», 2026-12-20: «Не удалось понять, какие это
+// серии»); TMDB counts the parts as seasons.
+func TestPartFoldersAndMarkedEpisodes(t *testing.T) {
+	var full []string
+	for _, p := range []struct {
+		dir, name string
+		n         int
+	}{{"01. Барон", "Бандитский Петербург. Барон", 5}, {"02. Адвокат", "Бандитский Петербург-2. Адвокат", 10}, {"10. Расплата", "Бандитский Петербург-10. Расплата", 12}} {
+		for e := 1; e <= p.n; e++ {
+			full = append(full, fmt.Sprintf("Бандитский Петербург/%s/%s (%02d сер.).mkv", p.dir, p.name, e))
+		}
+	}
+	got := SeriesEpisodes(full, 6, 0, nil)
+	if len(got) != 27 || got[0] != [3]int{1, 1, 1} || got[5] != [3]int{2, 1, 1} || got[26] != [3]int{10, 12, 12} {
+		t.Fatalf("numbered parts: %v", got)
+	}
+	// the other release: part 1's folder has no number
+	var other []string
+	for _, p := range []struct {
+		dir string
+		n   int
+	}{{"Бандитский Петербург. Барон", 5}, {"Бандитский Петербург-2. Адвокат", 10}, {"Бандитский Петербург-3. Крах Антибиотика", 8}} {
+		for e := 1; e <= p.n; e++ {
+			other = append(other, fmt.Sprintf("Бандитский Петербург/%s/%s (%d сер.).mkv", p.dir, p.dir, e))
+		}
+	}
+	got = SeriesEpisodes(other, 1, 0, nil)
+	if len(got) != 23 || got[0] != [3]int{1, 1, 1} || got[5] != [3]int{2, 1, 1} || got[22] != [3]int{3, 8, 8} {
+		t.Fatalf("unnumbered part 1: %v", got)
+	}
+	// transliterated: «BP.4.Arestant.(7.serii.iz.7)/BP.4.Arestant.(6.seriya.iz.7).avi»
+	var tr []string
+	for _, p := range []struct {
+		dir string
+		n   int
+	}{{"BP.1.Baron.(5.serii.iz.5)", 5}, {"BP.4.Arestant.(7.serii.iz.7)", 7}, {"BP.10.Rasplata.(12.serii.iz12)", 12}} {
+		for e := 1; e <= p.n; e++ {
+			tr = append(tr, fmt.Sprintf("Banditskij.Peterburg.sezony.(1-10..iz.10).serii.(1-90.iz.90)/%s/%s.(%d.seriya.iz.%d).avi", p.dir, p.dir[:len(p.dir)-len("(5.serii.iz.5)")-1], e, p.n))
+		}
+	}
+	got = SeriesEpisodes(tr, 5, 0, nil)
+	if len(got) != 24 || got[0] != [3]int{1, 1, 1} || got[5] != [3]int{4, 1, 1} || got[23] != [3]int{10, 12, 12} {
+		t.Fatalf("transliterated: %v", got)
+	}
+	// a folder per episode is no part: the season is the request's
+	ep := []string{"Show/01. Пилот/Show (1 сер.).mkv", "Show/02. Второй/Show (2 сер.).mkv"}
+	if got := SeriesEpisodes(ep, 3, 0, nil); len(got) != 2 || got[0] != [3]int{3, 1, 1} || got[1] != [3]int{3, 2, 2} {
+		t.Fatalf("folder per episode: %v", got)
+	}
+	for name, want := range map[string]int{
+		"Барон (3 сер.).mkv": 3, "Сериал 05 серия.mkv": 5, "Серия 07.mkv": 7, "Сериал - 2-я серия.avi": 2,
+		"Сериал. Эпизод №4.mkv": 4, "Серебро 1080p.mkv": 0, "Сериал (1 сер. 2 сер.).mkv": 0, "Сезон 2 (BD).mkv": 0,
+		"BP.1.Baron.(3.seriya.iz.5).avi": 3, "Сериал (2 серии).mkv": 0, "Show.seriya.12.avi": 12,
+	} {
+		if got := markedEpisode(name); got != want {
+			t.Errorf("markedEpisode(%q) = %d, want %d", name, got, want)
+		}
+	}
+}
