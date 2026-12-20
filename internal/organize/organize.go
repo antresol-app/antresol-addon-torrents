@@ -221,7 +221,7 @@ func plan(j Job) ([]placement, error) {
 				continue
 			}
 			seen[dst] = true
-			if hasAll(j.Have, season, ep, end) && !placedBefore(f.FullPath, dst) {
+			if (hasAll(j.Have, season, ep, end) || episodeOnDisk(dst)) && !placedBefore(f.FullPath, dst) {
 				had++ // in the library already (another file): keep that one
 				continue
 			}
@@ -250,6 +250,27 @@ func hasAll(have map[[2]int]bool, season, ep, end int) bool {
 		}
 	}
 	return true
+}
+
+var seriesLocks sync.Map // a series' library folder → *sync.Mutex
+
+func seriesLock(dir string) *sync.Mutex {
+	mu, _ := seriesLocks.LoadOrStore(dir, &sync.Mutex{})
+	return mu.(*sync.Mutex)
+}
+
+// episodeOnDisk: the library has a video of dst's episode already, under dst's
+// name in any video format («… - S10E11.mkv» for «… - S10E11.avi») — one
+// another release placed; the library's index (Job.Have) may not know it
+// yet.
+func episodeOnDisk(dst string) bool {
+	stem := strings.TrimSuffix(dst, filepath.Ext(dst))
+	for ext := range videoExt {
+		if _, err := os.Stat(stem + ext); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // placedBefore: an earlier organize of this torrent already put src at
@@ -527,6 +548,14 @@ func SeriesEpisodes(paths []string, season, episode int, m *animeseason.Map) [][
 // own files. A .nfo with the TMDB id is written next to videos. Running it
 // again is harmless. Returns the library paths.
 func Organize(ctx context.Context, j Job) ([]string, error) {
+	if j.Kind == library.KindSeries {
+		// two packs of one series organized at once each saw the other's
+		// episodes missing and placed them again as «… (2).mkv»: one at a
+		// time, and plan reads what the first one placed (episodeOnDisk)
+		mu := seriesLock(filepath.Join(j.SeriesDir, seriesFolder(j)))
+		mu.Lock()
+		defer mu.Unlock()
+	}
 	ps, err := plan(j)
 	if err != nil {
 		return nil, err

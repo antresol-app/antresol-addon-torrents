@@ -649,3 +649,55 @@ func TestPartFoldersAndMarkedEpisodes(t *testing.T) {
 		}
 	}
 }
+
+// Two releases of one series organized at once («Бандитский Петербург»,
+// 2026-12-20: «S01E01 (2).mkv», «S10E11.avi» next to «S10E11.mkv»): an
+// episode is placed once, whichever comes first, whatever its format.
+func TestOrganizeNoTwinEpisodes(t *testing.T) {
+	root := t.TempDir()
+	series := filepath.Join(root, "series")
+	job := func(top, ext string) Job {
+		var srcs []string
+		for _, n := range []string{"01", "02"} {
+			srcs = append(srcs, writeFile(t, root, top+"/Show S01E"+n+ext, top+n))
+		}
+		return Job{Kind: library.KindSeries, Title: "Show", TMDBID: 7, Season: 1, Files: fileInfos(srcs...), SeriesDir: series}
+	}
+	a, b := job("a", ".mkv"), job("b", ".avi")
+	var wg sync.WaitGroup
+	paths := make([][]string, 2)
+	for i, j := range []Job{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p, err := Organize(context.Background(), j)
+			if err != nil {
+				t.Error(err)
+			}
+			paths[i] = p
+		}()
+	}
+	wg.Wait()
+	if n := len(paths[0]) + len(paths[1]); n != 2 {
+		t.Fatalf("placed %v", paths)
+	}
+	ents, _ := os.ReadDir(filepath.Join(series, "Show", "Season 01"))
+	var vids []string
+	for _, e := range ents {
+		if IsVideo(e.Name()) {
+			vids = append(vids, e.Name())
+		}
+	}
+	if len(vids) != 2 {
+		t.Fatalf("season folder %v", vids)
+	}
+	// a re-run of either places what it placed, and nothing more
+	for _, j := range []Job{a, b} {
+		if _, err := Organize(context.Background(), j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ents2, _ := os.ReadDir(filepath.Join(series, "Show", "Season 01")); len(ents2) != len(ents) {
+		t.Fatalf("re-run added files: %d → %d", len(ents), len(ents2))
+	}
+}
