@@ -251,6 +251,20 @@ func TestHistoryDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDirect(t, e.svc, res.InfoHash)
+	// the job shows done a moment before its history row is written
+	// (recordDirect after finish): a Remove in between has no row to move
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := e.svc.o.DB.QueryRow(`SELECT COUNT(*) FROM download_history WHERE infohash=?`, res.InfoHash).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no history row of the finished direct download")
+		}
+	}
 	if h := history(t, e.svc); len(h) != 0 {
 		t.Fatalf("history of a listed direct download %+v", h)
 	}
