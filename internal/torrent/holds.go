@@ -11,7 +11,7 @@ import (
 
 // Holds without DisallowDataDownload.
 //
-// anacrolix v1.61 keeps two views of "pieces to request": the pending set
+// anacrolix v1.61.0 kept two views of "pieces to request": the pending set
 // (Torrent._pendingPieces, recomputed per piece from its effective priority
 // in updatePendingPieces, torrent.go:1568) and the client's request order
 // (updatePieceRequestOrderPiece, torrent-piece-request-order.go:14). Both
@@ -27,7 +27,8 @@ import (
 // pieces still pending it panics ("piece request order has {} and pending
 // pieces has {…}") while holding the client lock (the read lock on the
 // Seeding path), so even a recovered panic leaves the client deadlocked:
-// the whole process dies.
+// the whole process dies. Later versions skip that check while downloads are
+// disallowed; the engine keeps its own holds all the same.
 //
 // So the engine never disallows downloads of a torrent that has its info.
 // A held torrent — paused, waiting for space, blocked after a write error,

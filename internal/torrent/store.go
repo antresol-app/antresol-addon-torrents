@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 	"github.com/anacrolix/torrent/types/infohash"
@@ -233,11 +234,11 @@ type pieceDB struct {
 	db       *sql.DB
 	mu       sync.Mutex
 	fresh    map[string]bool
-	pending  map[metainfo.PieceKey]bool // set in memory, not yet in the db
-	wmu      sync.Mutex                 // one write attempt at a time: a forget never races a batch
-	warn     logLimiter                 // read failures
-	warnW    logLimiter                 // write failures
-	retry    time.Duration              // retry budget override (tests); 0 = the defaults
+	pending  map[metainfo.PieceKey]g.Option[bool] // set in memory, not yet in the db
+	wmu      sync.Mutex                           // one write attempt at a time: a forget never races a batch
+	warn     logLimiter                           // read failures
+	warnW    logLimiter                           // write failures
+	retry    time.Duration                        // retry budget override (tests); 0 = the defaults
 	kick     chan struct{}
 	quit     chan struct{}
 	done     chan struct{}
@@ -245,7 +246,7 @@ type pieceDB struct {
 }
 
 func newPieceDB(db *sql.DB) *pieceDB {
-	p := &pieceDB{db: db, fresh: map[string]bool{}, pending: map[metainfo.PieceKey]bool{},
+	p := &pieceDB{db: db, fresh: map[string]bool{}, pending: map[metainfo.PieceKey]g.Option[bool]{},
 		kick: make(chan struct{}, 1), quit: make(chan struct{}), done: make(chan struct{})}
 	go p.flusher()
 	return p
@@ -293,7 +294,7 @@ func (p *pieceDB) budget(def time.Duration) time.Duration {
 	return def
 }
 
-func (p *pieceDB) pendingValue(pk metainfo.PieceKey) (complete, ok bool) {
+func (p *pieceDB) pendingValue(pk metainfo.PieceKey) (complete g.Option[bool], ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	complete, ok = p.pending[pk]
@@ -360,7 +361,7 @@ func (p *pieceDB) writeBatch(ctx context.Context) error {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
 	p.mu.Lock()
-	batch := make(map[metainfo.PieceKey]bool, min(len(p.pending), flushBatch))
+	batch := make(map[metainfo.PieceKey]g.Option[bool], min(len(p.pending), flushBatch))
 	for pk, v := range p.pending {
 		if len(batch) == flushBatch {
 			break
@@ -383,7 +384,12 @@ func (p *pieceDB) writeBatch(ctx context.Context) error {
 	}
 	defer st.Close()
 	for pk, v := range batch {
-		if _, err := st.ExecContext(ctx, pk.InfoHash.HexString(), pk.Index, v); err != nil {
+		if !v.Ok { // unknown: no row
+			_, err = tx.ExecContext(ctx, `DELETE FROM torrent_pieces WHERE infohash=? AND piece=?`, pk.InfoHash.HexString(), pk.Index)
+		} else {
+			_, err = st.ExecContext(ctx, pk.InfoHash.HexString(), pk.Index, v.Value)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -481,7 +487,10 @@ var (
 
 func (p *pieceDB) Get(pk metainfo.PieceKey) (c storage.Completion, err error) {
 	if v, ok := p.pendingValue(pk); ok {
-		return storage.Completion{Ok: true, Complete: v}, nil
+		if !v.Ok { // being forgotten: as with no row
+			return storage.Completion{Ok: p.isFresh(pk.InfoHash.HexString())}, nil
+		}
+		return storage.Completion{Ok: true, Complete: v.Value}, nil
 	}
 	var complete bool
 	err = p.db.QueryRow(`SELECT complete FROM torrent_pieces WHERE infohash=? AND piece=?`,
@@ -510,11 +519,11 @@ func (p *pieceDB) GetRange(ih infohash.T, begin, end int) iter.Seq[storage.Compl
 		// pending first: a value the flusher stores and drops from pending
 		// between the two reads is then still seen (as with Get)
 		p.mu.Lock()
-		var pend map[int]bool
+		var pend map[int]g.Option[bool]
 		for pk, v := range p.pending {
 			if pk.InfoHash == ih && pk.Index >= begin && pk.Index < end {
 				if pend == nil {
-					pend = map[int]bool{}
+					pend = map[int]g.Option[bool]{}
 				}
 				pend[pk.Index] = v
 			}
@@ -540,7 +549,7 @@ func (p *pieceDB) GetRange(ih infohash.T, begin, end int) iter.Seq[storage.Compl
 		for i := begin; i < end; i++ {
 			var c storage.Completion
 			if v, ok := pend[i]; ok {
-				c.Ok, c.Complete = true, v
+				c.Ok, c.Complete = v.Ok || fresh, v.Value
 			} else if err != nil {
 				// unknown
 			} else if v, ok := known[i]; ok {
@@ -556,8 +565,9 @@ func (p *pieceDB) GetRange(ih infohash.T, begin, end int) iter.Seq[storage.Compl
 }
 
 // Set records the value in memory (reads see it at once) and leaves the
-// write to the flusher: it never blocks anacrolix, and never fails.
-func (p *pieceDB) Set(pk metainfo.PieceKey, complete bool) error {
+// write to the flusher: it never blocks anacrolix, and never fails. None
+// forgets the piece (its row is deleted, so anacrolix hash-checks the data).
+func (p *pieceDB) Set(pk metainfo.PieceKey, complete g.Option[bool]) error {
 	p.mu.Lock()
 	p.pending[pk] = complete
 	p.mu.Unlock()
@@ -585,7 +595,7 @@ func (p *pieceDB) forgetPieces(ctx context.Context, ih string, begin, end int) e
 func (p *pieceDB) anyComplete(ih string) bool {
 	p.mu.Lock()
 	for pk, v := range p.pending {
-		if v && pk.InfoHash.HexString() == ih {
+		if v.Ok && v.Value && pk.InfoHash.HexString() == ih {
 			p.mu.Unlock()
 			return true
 		}

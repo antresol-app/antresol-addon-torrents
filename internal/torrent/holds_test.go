@@ -20,14 +20,14 @@ import (
 
 const holdChildEnv = "VAULT_TORRENT_HOLD_CHILD"
 
-// anacrolix v1.61 panics in checkPendingPiecesMatchesRequestOrder when a
-// torrent with pending pieces has downloads disallowed (see holds.go). The
+// anacrolix v1.61.0 panicked in checkPendingPiecesMatchesRequestOrder when a
+// torrent with pending pieces had downloads disallowed (see holds.go). The
 // check runs on the 1st, 2nd, 4th, 8th … needData call of the process, so
 // each scenario runs in a fresh child process (a small global counter) and
 // drives 2^20 needData calls through Torrent.Seeding (with
 // DisableAggressiveUpload): every power of two in that range runs the
-// check on the held torrent. The old way (DisallowDataDownload) must crash
-// the child; every hold the engine has must not.
+// check on the held torrent. Neither the old way (DisallowDataDownload,
+// fixed upstream) nor any hold the engine has may crash the child.
 func TestHoldsNeverTripAnacrolixCheck(t *testing.T) {
 	if mode := os.Getenv(holdChildEnv); mode != "" {
 		holdChild(t, mode)
@@ -50,12 +50,6 @@ func TestHoldsNeverTripAnacrolixCheck(t *testing.T) {
 			cmd.Env = append(os.Environ(), holdChildEnv+"="+mode)
 			out, err := cmd.CombinedOutput()
 			crashed := strings.Contains(string(out), "piece request order has")
-			if mode == "disallow" {
-				if err == nil || !crashed {
-					t.Fatalf("the old way did not crash (err %v):\n%s", err, tail(out))
-				}
-				return
-			}
 			if err != nil || crashed || !strings.Contains(string(out), "HOLD CHILD OK") {
 				t.Fatalf("err %v:\n%s", err, tail(out))
 			}
@@ -120,7 +114,7 @@ func holdChild(t *testing.T, mode string) {
 
 	switch mode {
 	case "disallow":
-		at.DisallowDataDownload() // what the engine used to do
+		at.DisallowDataDownload() // what the engine used to do; safe since upstream checks the flag
 	case "pause", "stream", "resume":
 		if err := e.Pause(ctx, ih); err != nil {
 			t.Fatal(err)

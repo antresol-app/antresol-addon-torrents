@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
 
 	db "github.com/antresol-app/antresol-addon-torrents/internal/store"
@@ -99,12 +100,12 @@ func TestPieceSetDoesNotBlockWhileLocked(t *testing.T) {
 	d, locker := openShortBusy(t)
 	p := newTestPieceDB(t, d)
 	ih := testPK.InfoHash.HexString()
-	p.Set(testPK, true)
+	p.Set(testPK, g.Some(true))
 	waitRow(t, d, testPK, true, 2*time.Second)
 
 	done := holdWriteLock(t, locker, time.Second) // 20× the busy_timeout
 	start := time.Now()
-	if err := p.Set(testPK, false); err != nil {
+	if err := p.Set(testPK, g.Some(false)); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	if el := time.Since(start); el > 40*time.Millisecond { // under one busy_timeout (50 ms)
@@ -131,16 +132,16 @@ func TestPieceFlushRetriesPastBudget(t *testing.T) {
 	d, locker := openShortBusy(t)
 	p := newTestPieceDB(t, d)
 	p.retry = 150 * time.Millisecond
-	p.Set(testPK, true)
+	p.Set(testPK, g.Some(true))
 	waitRow(t, d, testPK, true, 2*time.Second)
 	done := holdWriteLock(t, locker, 1500*time.Millisecond) // the flusher's budget runs out at least once
-	p.Set(testPK, false)
+	p.Set(testPK, g.Some(false))
 	time.Sleep(400 * time.Millisecond)
 	if c, err := p.Get(testPK); err != nil || !c.Ok || c.Complete {
 		t.Fatalf("Get = %+v, %v; want known not complete", c, err)
 	}
 	other := metainfo.PieceKey{InfoHash: testPK.InfoHash, Index: 3}
-	p.Set(other, true)
+	p.Set(other, g.Some(true))
 	<-done
 	waitRow(t, d, testPK, false, 4*time.Second)
 	waitRow(t, d, other, true, 4*time.Second)
@@ -155,7 +156,7 @@ func TestPieceForgetRetriesAndDropsPending(t *testing.T) {
 	d, locker := openShortBusy(t)
 	p := newTestPieceDB(t, d)
 	ih := testPK.InfoHash.HexString()
-	p.Set(testPK, true)
+	p.Set(testPK, g.Some(true))
 	waitRow(t, d, testPK, true, 2*time.Second)
 	done := holdWriteLock(t, locker, 400*time.Millisecond)
 	if err := p.forgetPieces(context.Background(), ih, 0, 100); err != nil {
@@ -167,7 +168,7 @@ func TestPieceForgetRetriesAndDropsPending(t *testing.T) {
 	}
 
 	done = holdWriteLock(t, locker, 400*time.Millisecond)
-	p.Set(testPK, true) // pending: the db is locked
+	p.Set(testPK, g.Some(true)) // pending: the db is locked
 	if err := p.forget(context.Background(), ih); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,7 @@ func TestPieceStopFlushes(t *testing.T) {
 	d, locker := openShortBusy(t)
 	p := newPieceDB(d)
 	done := holdWriteLock(t, locker, 300*time.Millisecond)
-	p.Set(testPK, false)
+	p.Set(testPK, g.Some(false))
 	p.stop(5 * time.Second)
 	<-done
 	if c, ok := pieceRow(t, d, testPK.InfoHash.HexString(), testPK.Index); !ok || c {
@@ -201,10 +202,10 @@ func TestPieceForgetFailureKeepsPending(t *testing.T) {
 	p := newTestPieceDB(t, d)
 	p.retry = 100 * time.Millisecond
 	ih := testPK.InfoHash.HexString()
-	p.Set(testPK, true)
+	p.Set(testPK, g.Some(true))
 	waitRow(t, d, testPK, true, 2*time.Second)
 	done := holdWriteLock(t, locker, time.Second)
-	p.Set(testPK, false)
+	p.Set(testPK, g.Some(false))
 	if err := p.forgetPieces(context.Background(), ih, 0, 100); err == nil {
 		t.Fatal("forgetPieces succeeded under a lock longer than its retries")
 	}
@@ -221,12 +222,44 @@ func TestPieceFlushForWhileRunning(t *testing.T) {
 	d, locker := openShortBusy(t)
 	p := newTestPieceDB(t, d)
 	done := holdWriteLock(t, locker, 300*time.Millisecond)
-	p.Set(testPK, false)
+	p.Set(testPK, g.Some(false))
 	p.flushFor(5 * time.Second)
 	<-done
 	if c, ok := pieceRow(t, d, testPK.InfoHash.HexString(), testPK.Index); !ok || c {
 		t.Fatalf("after flushFor: complete=%v ok=%v, want stored 0", c, ok)
 	}
-	p.Set(testPK, true) // the flusher still runs
+	p.Set(testPK, g.Some(true)) // the flusher still runs
 	waitRow(t, d, testPK, true, 2*time.Second)
+}
+
+// Set(None) means "cannot tell": the stored row goes, so the piece reads as
+// unknown (anacrolix hash-checks it) both while pending and once written.
+func TestPieceSetUnknownForgetsTheRow(t *testing.T) {
+	t.Parallel()
+	d, locker := openShortBusy(t)
+	p := newTestPieceDB(t, d)
+	ih := testPK.InfoHash.HexString()
+	p.Set(testPK, g.Some(true))
+	waitRow(t, d, testPK, true, 2*time.Second)
+
+	done := holdWriteLock(t, locker, 300*time.Millisecond)
+	if err := p.Set(testPK, g.None[bool]()); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := p.Get(testPK); err != nil || c.Ok {
+		t.Fatalf("pending: Get = %+v, %v; want unknown", c, err)
+	}
+	for c := range p.GetRange(testPK.InfoHash, testPK.Index, testPK.Index+1) {
+		if c.Ok {
+			t.Fatalf("pending: GetRange = %+v; want unknown", c)
+		}
+	}
+	if p.anyComplete(ih) && p.pendingCount() == 0 {
+		t.Fatal("still counted complete")
+	}
+	<-done
+	p.flushFor(3 * time.Second)
+	if _, ok := pieceRow(t, d, ih, testPK.Index); ok {
+		t.Fatal("row still there after the unknown value was written")
+	}
 }
