@@ -451,7 +451,7 @@ func (m *Manager) searchOne(ctx context.Context, s Source, backup map[int64]Sour
 	if b, ok := backup[s.ID]; ok && err != nil && ctx.Err() == nil && !m.isResting(b.ID) {
 		// the second way in, only now: the tracker is asked once per
 		// search, not twice
-		if res, berr := m.cachedSearch(ctx, b, q, queries); berr == nil {
+		if res, berr := m.cachedSearch(cardigann.AsBackup(ctx), b, q, queries); berr == nil {
 			m.log.Info("indexer: answered through the backup source", "source", s.Name, "backup", b.Name)
 			b.Name = s.Name // one tracker to the user; downloads go through b
 			f = found{src: b, results: res, direct: m.directDef(b), done: true}

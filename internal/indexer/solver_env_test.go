@@ -67,6 +67,7 @@ func newCFEnv(t *testing.T, n int) *cfEnv {
 	}))
 	t.Cleanup(c.fs.Close)
 	c.m.SetFlareSolverr(c.fs.URL)
+	c.m.gate.Yield = 10 * time.Millisecond
 	c.m.now = func() time.Time { return c.now }
 	return c
 }
@@ -147,5 +148,30 @@ func TestSearchWaitingForSolverIsNotAFailureOfTheSource(t *testing.T) {
 		if _, paused := c.m.solverPausedUntil(id); paused {
 			t.Errorf("source %d is paused though FlareSolverr solved", id)
 		}
+	}
+}
+
+// The backup way into a tracker is not sent to FlareSolverr after the first
+// way's solve of the same host failed: it could only wait behind it.
+func TestBackupSourceIsNotSolvedAfterAFailedSolve(t *testing.T) {
+	c := newCFEnv(t, 1) // the solver; its own source is not added
+	blocked := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Server", "cloudflare")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><div id="challenge-platform"></div></body></html>`))
+	})
+	c.def("rutracker", "RuTracker.org", blocked)
+	c.def("rutracker-org-cookie", "RuTracker.org (cookie)", blocked)
+	// def made the manager anew
+	c.m.gate.Yield = 0
+	c.m.SetFlareSolverr(c.fs.URL)
+	c.fsFails.Store(true)
+	c.add("rutracker")
+	c.add("rutracker-org-cookie")
+	calls := c.fsCalls.Load()
+
+	failedMessage(t, c.search())
+	if got := c.fsCalls.Load() - calls; got != 1 {
+		t.Fatalf("solver calls = %d, want the first way's only", got)
 	}
 }

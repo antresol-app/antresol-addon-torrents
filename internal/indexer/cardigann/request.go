@@ -374,7 +374,11 @@ func (r *Runner) solve(ctx context.Context, req *request) (*response, error) {
 	if !r.solverMayFetch(ctx, target.Hostname()) {
 		return nil, fmt.Errorf("%w: %s: not solved through FlareSolverr", ErrLocalAddress, r.Def.Name)
 	}
-	if err := r.SolverGate.acquire(ctx); err != nil {
+	host := target.Hostname()
+	if isBackup(ctx) && r.SolverGate.unsettled(host) {
+		return nil, fmt.Errorf("%w: %w", ErrCloudflare, ErrSolverBusy)
+	}
+	if err := r.SolverGate.acquire(ctx, host); err != nil {
 		// still waiting for its turn when the asker's time ran out
 		return nil, fmt.Errorf("%w: %w: %w", ErrCloudflare, ErrSolverBusy, err)
 	}
@@ -390,6 +394,7 @@ func (r *Runner) solve(ctx context.Context, req *request) (*response, error) {
 		defer r.SolverGate.release()
 		detached := context.WithoutCancel(ctx)
 		resp, err := r.callSolver(detached, buf, target)
+		r.SolverGate.note(host, err)
 		if r.OnSolve != nil {
 			r.OnSolve(detached, err) // before the slot is free: the next asker sees what this one learned
 		}

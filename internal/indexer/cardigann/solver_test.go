@@ -298,7 +298,7 @@ func TestOnSolveReportsEachOutcome(t *testing.T) {
 	if len(got) != 3 || !errors.Is(got[0], ErrCloudflare) || got[1] != nil || !errors.Is(got[2], ErrCloudflare) {
 		t.Fatalf("OnSolve outcomes = %v", got)
 	}
-	if err := gate.acquire(context.Background()); err != nil {
+	if err := gate.acquire(context.Background(), "host"); err != nil {
 		t.Fatal(err)
 	}
 	gate.release()
@@ -332,5 +332,104 @@ func TestOnSolveGetsTheAskersValues(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("OnSolve was not called")
+	}
+}
+
+// acquireAsync takes the slot for host in the background and reports on got.
+func acquireAsync(g *SolverGate, host string, got chan<- string) {
+	go func() {
+		if g.acquire(context.Background(), host) == nil {
+			got <- host
+		}
+	}()
+}
+
+func (g *SolverGate) waiters() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.waiting)
+}
+
+func waitWaiters(t *testing.T, g *SolverGate, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); g.waiters() != n; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d waiting, want %d", g.waiters(), n)
+		}
+	}
+}
+
+// A host whose last solve failed goes behind the others that wait, however
+// long it has waited; with nobody else it takes the slot.
+func TestSolverGatePutsAFailedHostLast(t *testing.T) {
+	g := NewSolverGate()
+	g.Yield = 0
+	g.note("bad", errors.New("timeout"))
+	ctx := context.Background()
+	if err := g.acquire(ctx, "bad"); err != nil { // nobody else: retried
+		t.Fatal(err)
+	}
+	g.release()
+	if err := g.acquire(ctx, "first"); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 2)
+	acquireAsync(g, "bad", got)
+	waitWaiters(t, g, 1)
+	acquireAsync(g, "good", got)
+	waitWaiters(t, g, 2)
+	for _, want := range []string{"good", "bad"} {
+		g.release()
+		select {
+		case h := <-got:
+			if h != want {
+				t.Fatalf("the slot went to %q, want %q", h, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("nobody took the slot")
+		}
+	}
+}
+
+// A backup way in sends nothing while a solve of its host runs or has just
+// failed; another request still tries.
+func TestSolverBackupYieldsToAnUnsettledHost(t *testing.T) {
+	e := newSolverEnv(t)
+	e.hold()
+	gate := NewSolverGate()
+	gate.Yield = 0
+	first := e.runner(t, gate)
+	done := make(chan error, 1)
+	go func() {
+		_, err := first.Search(context.Background(), Query{Keywords: "Дюна"})
+		done <- err
+	}()
+	e.waitHit(t)
+
+	backup := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := e.runner(t, gate).Search(AsBackup(ctx), Query{Keywords: "Дюна"})
+		if !errors.Is(err, ErrSolverBusy) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("backup: %v, want busy at once", err)
+		}
+	}
+	backup() // the solve of the host is running
+	e.fail.Store(true)
+	e.release()
+	if err := <-done; err == nil {
+		t.Fatal("the solve did not fail")
+	}
+	backup() // it has just failed
+	if got := e.calls.Load(); got != 1 {
+		t.Fatalf("solver calls = %d: the backup sent a request", got)
+	}
+	e.fail.Store(false)
+	if _, err := e.runner(t, gate).Search(context.Background(), Query{Keywords: "Дюна"}); err != nil {
+		t.Fatalf("a search of its own: %v", err)
+	}
+	if _, err := e.runner(t, gate).Search(AsBackup(context.Background()), Query{Keywords: "Дюна"}); err != nil {
+		t.Fatalf("a backup after a solve that worked: %v", err)
 	}
 }
