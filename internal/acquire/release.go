@@ -1,9 +1,11 @@
 package acquire
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,8 +33,11 @@ import (
 //
 // A torrent is released only when everything it holds is already the
 // library's: each selected video and audio file is a library file bound to
-// the torrent's ref, and what else was selected is small (the .nfo, covers,
-// subtitles). Nothing here touches the engine's no-seeding setting.
+// the torrent's ref (a hard link, or the copy organize made where it could
+// not link), and what else was selected is small (the .nfo, covers,
+// subtitles). By hand an album goes with its booklet too (large scans, a
+// PDF), and the booklet stays on the disk. Nothing here touches the
+// engine's no-seeding setting.
 //
 // The sweep also takes the leftovers of torrents that are no longer in the
 // list: names in the torrents folder that are a second name of a library
@@ -45,6 +50,9 @@ const releaseEvery = time.Minute
 // releaseExtraMax is the largest selected file that is not the library's
 // that a release may delete along with the torrent.
 const releaseExtraMax = 10 << 20
+
+// unbindTimeout is how long the core may take to unbind a ref.
+const unbindTimeout = 15 * time.Second
 
 // The reasons a torrent is not released (releaseReason); "" = it is
 // releasable.
@@ -232,11 +240,16 @@ func (s *Service) ReleaseSweep(ctx context.Context) int {
 
 // ReleaseNow is the admin's «Отпустить сейчас»: the rules of the sweep
 // but for the setting, and but for what the admin overrides: a series that
-// is still coming out and a follow.
+// is still coming out, a follow and an album's booklet (which stays on the
+// disk).
 func (s *Service) ReleaseNow(ctx context.Context, ih string) error {
-	ih = strings.ToLower(ih)
 	s.rel.sweep.Lock()
 	defer s.rel.sweep.Unlock()
+	return s.releaseNow(ctx, strings.ToLower(ih))
+}
+
+// releaseNow is ReleaseNow with the sweep lock held.
+func (s *Service) releaseNow(ctx context.Context, ih string) error {
 	reason, err := s.releaseReason(ctx, ih, true)
 	if err != nil {
 		return notFound(err)
@@ -247,9 +260,49 @@ func (s *Service) ReleaseNow(ctx context.Context, ih string) error {
 	return s.releaseOne(ctx, ih)
 }
 
+// ReleaseRef is ReleaseNow for a ref that keeps library files
+// (files.release): a ref whose torrent left the list earlier has no torrent
+// to release, so it is only unbound.
+func (s *Service) ReleaseRef(ctx context.Context, ih string) error {
+	ih = strings.ToLower(ih)
+	s.rel.sweep.Lock()
+	defer s.rel.sweep.Unlock()
+	if s.leftList(ih) {
+		// a torrent the engine could not load is still a row of its own
+		var rows int
+		if err := s.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM torrents WHERE lower(infohash)=?`, ih).Scan(&rows); err != nil {
+			return err
+		}
+		if rows == 0 {
+			return s.unbind(ctx, ih)
+		}
+	}
+	return s.releaseNow(ctx, ih)
+}
+
+// unbind asks the core to take the ref of a torrent that left the list off
+// the library's files, whatever became of the request that removed it. A
+// failed one is kept in the database for the next sweep.
+func (s *Service) unbind(ctx context.Context, ih string) error {
+	if s.o.Library == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unbindTimeout)
+	defer cancel()
+	err := s.o.Library.UnbindRef(ctx, ih)
+	if err == nil {
+		return nil
+	}
+	if _, derr := s.o.DB.ExecContext(context.WithoutCancel(ctx), `INSERT OR IGNORE INTO pending_unbinds (infohash) VALUES (?)`, ih); derr != nil {
+		s.log.Error("remember a pending unbind", "infohash", ih, "err", derr)
+	}
+	return wrapErr(ErrUnavailable, "Торрент убран из списка, но медиатека не ответила: файлы отвяжутся позже", err)
+}
+
 // releaseOne removes the torrent from the list and asks the core to unbind
 // its ref. What goes from the disk: the torrent's own files, but never a
-// library file (libraryKeep) and never anything inside a library folder: a
+// library file (libraryKeep) nor an album's booklet (bookletKeep), and never
+// anything inside a library folder: a
 // torrent whose data lies in a library root (seeded in place) is only
 // dropped from the list, its folder left as it is, since the library plays
 // files there that it has no row for (subtitles, .nfo, covers). The
@@ -264,18 +317,19 @@ func (s *Service) releaseOne(ctx context.Context, ih string) error {
 			s.removed(ih)
 		}
 	} else {
-		rmErr = s.removeAs(ctx, ih, true, HistoryReleased)
+		also, err := s.bookletKeep(ctx, ih)
+		if err != nil {
+			return notFound(err)
+		}
+		rmErr = s.removeAs(ctx, ih, true, HistoryReleased, also)
 	}
 	if rmErr != nil && !s.leftList(ih) {
 		return rmErr
 	}
 	// gone from the list, even when deleting its own files failed
 	// afterwards (rmErr): its ref is unbound all the same
-	if err := s.o.Library.UnbindRef(ctx, ih); err != nil {
-		if _, derr := s.o.DB.ExecContext(ctx, `INSERT OR IGNORE INTO pending_unbinds (infohash) VALUES (?)`, ih); derr != nil {
-			s.log.Error("remember a pending unbind", "infohash", ih, "err", derr)
-		}
-		return wrapErr(ErrUnavailable, "Торрент убран из списка, но медиатека не ответила: файлы отвяжутся позже", err)
+	if err := s.unbind(ctx, ih); err != nil {
+		return err
 	}
 	return rmErr
 }
@@ -429,7 +483,7 @@ func (s *Service) releaseReason(ctx context.Context, ih string, manual bool) (st
 	if err != nil {
 		return "", err
 	}
-	if reason := releaseFiles(h.Files(), lib); reason != "" {
+	if reason, booklet := releaseFiles(h.Files(), lib); reason != "" && !(manual && booklet) {
 		return reason, nil
 	}
 	if manual {
@@ -474,7 +528,8 @@ func (s *Service) releaseIsSeries(ctx context.Context, ih string) bool {
 // libFiles are the library's files bound to a torrent's ref.
 type libFiles struct {
 	paths map[string]bool // cleaned, in NFC
-	infos []os.FileInfo
+	files []string        // the ones on the disk
+	infos []os.FileInfo   // theirs, in step
 }
 
 // releaseLibrary is the library's files bound to ih (none: an empty set).
@@ -496,55 +551,144 @@ func (s *Service) releaseLibrary(ctx context.Context, ih string) (libFiles, erro
 			}
 			return lib, err
 		}
-		lib.infos = append(lib.infos, fi)
+		lib.files, lib.infos = append(lib.files, f.Path), append(lib.infos, fi)
 	}
 	return lib, nil
 }
 
-// has reports whether the torrent's file p is one of them: the same path,
-// or the same file under another name (the hard link organize made).
-func (l libFiles) has(p string) bool {
-	if l.paths[nfc(filepath.Clean(p))] {
-		return true
+// match tells which of the torrent's files are the library's: the same path,
+// the same file under another name (the hard link organize made), or
+// organize's copy of it (sameCopy); one library file is the copy of one
+// file only.
+func (l libFiles) match(files []torrent.FileInfo) []bool {
+	out := make([]bool, len(files))
+	stats := make([]os.FileInfo, len(files))
+	taken := make([]bool, len(l.infos))
+	for i, f := range files {
+		if !f.Selected {
+			continue
+		}
+		stats[i], _ = os.Stat(f.FullPath) // nil: only its path can match
+		out[i] = l.paths[nfc(filepath.Clean(f.FullPath))]
+		for j, x := range l.infos {
+			if stats[i] != nil && os.SameFile(stats[i], x) {
+				out[i], taken[j] = true, true
+			}
+		}
 	}
-	fi, err := os.Stat(p)
+	for i, f := range files {
+		if out[i] || stats[i] == nil {
+			continue
+		}
+		for j, x := range l.infos {
+			if !taken[j] && sameCopy(f.FullPath, stats[i], l.files[j], x) {
+				out[i], taken[j] = true, true
+				break
+			}
+		}
+	}
+	return out
+}
+
+// sameCopy: library file b is organize's copy of the torrent's file a — the
+// size, the extension and the time of the source, which copyFile sets — and
+// both begin and end the same.
+func sameCopy(a string, ai os.FileInfo, b string, bi os.FileInfo) bool {
+	d := ai.ModTime().Sub(bi.ModTime()).Abs()
+	if ai.Size() == 0 || ai.Size() != bi.Size() || d >= 2*time.Second || !strings.EqualFold(filepath.Ext(a), filepath.Ext(b)) {
+		return false
+	}
+	ea, err := fileEnds(a, ai.Size())
 	if err != nil {
 		return false
 	}
-	for _, x := range l.infos {
-		if os.SameFile(fi, x) {
-			return true
-		}
+	eb, err := fileEnds(b, bi.Size())
+	return err == nil && bytes.Equal(ea, eb)
+}
+
+// fileEnds reads the first and the last 64 KiB of a file.
+func fileEnds(p string, size int64) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
 	}
-	return false
+	defer f.Close()
+	n := min(size, 64<<10)
+	buf := make([]byte, 2*n)
+	if _, err := io.ReadFull(io.NewSectionReader(f, 0, n), buf[:n]); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(io.NewSectionReader(f, size-n, n), buf[n:]); err != nil {
+		return nil, err
+	}
+	return buf, nil
 }
 
 // releaseFiles checks the torrent's selected files against the library's:
 // reasonNotInLibrary when a video or audio file is not the library's (or
 // the library has none of them), reasonExtraFiles when another file that
-// is not the library's is large; "" otherwise.
-func releaseFiles(files []torrent.FileInfo, lib libFiles) string {
-	inLibrary, extra := false, false
-	for _, f := range files {
-		if !f.Selected {
+// is not the library's is large; "" otherwise. booklet: only an album's
+// booklet (bookletFile) is in the way.
+func releaseFiles(files []torrent.FileInfo, lib libFiles) (reason string, booklet bool) {
+	mine := lib.match(files)
+	inLibrary, music := false, false
+	for i, f := range files {
+		if mine[i] {
+			inLibrary = true
+			music = music || library.IsMusicFile(f.FullPath)
+		}
+	}
+	if !inLibrary {
+		return reasonNotInLibrary, false
+	}
+	missing, extra, only := false, false, true
+	for i, f := range files {
+		if !f.Selected || mine[i] {
 			continue
 		}
 		switch {
-		case lib.has(f.FullPath):
-			inLibrary = true
 		case releaseMedia(f.FullPath):
-			return reasonNotInLibrary
+			missing = true
 		case f.Size > releaseExtraMax:
 			extra = true
+		default:
+			continue
 		}
+		only = only && music && bookletFile(f.FullPath)
 	}
 	switch {
-	case !inLibrary:
-		return reasonNotInLibrary
+	case missing:
+		return reasonNotInLibrary, only
 	case extra:
-		return reasonExtraFiles
+		return reasonExtraFiles, only
 	}
-	return ""
+	return "", false
+}
+
+// bookletFile: a file an album's booklet is made of, a scan or a PDF.
+func bookletFile(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".pdf":
+		return true
+	}
+	return false
+}
+
+// bookletKeep is what the release of an album leaves on the disk: its
+// booklet, whole, when it is more than small covers; nil for none.
+func (s *Service) bookletKeep(ctx context.Context, ih string) (func(string) bool, error) {
+	h, ok := s.o.Engine.Get(ih)
+	if !ok {
+		return nil, torrent.ErrNotFound
+	}
+	lib, err := s.releaseLibrary(ctx, ih)
+	if err != nil {
+		return nil, err
+	}
+	if _, booklet := releaseFiles(h.Files(), lib); !booklet {
+		return nil, nil
+	}
+	return bookletFile, nil
 }
 
 // releaseOther are extensions of a release's media that none of the

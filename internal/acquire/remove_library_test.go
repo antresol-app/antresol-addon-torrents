@@ -97,8 +97,9 @@ func (m *realMusic) setPath(old, new string) {
 }
 
 // album writes an album of n tracks as a torrent's data under
-// TorrentsDir/music and returns its metafile and infohash.
-func (m *realMusic) album(t *testing.T, name string, n int) ([]byte, string) {
+// TorrentsDir/music, with the extras beside them, and returns its metafile
+// and infohash.
+func (m *realMusic) album(t *testing.T, name string, n int, extras ...string) ([]byte, string) {
 	t.Helper()
 	dir := filepath.Join(m.root, "torrents", "music", name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -108,6 +109,15 @@ func (m *realMusic) album(t *testing.T, name string, n int) ([]byte, string) {
 		b := make([]byte, 40<<10)
 		rand.Read(b)
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%02d. Песня %d.mp3", i, i)), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, x := range extras { // sparse, larger than a release deletes by itself
+		p := filepath.Join(dir, x)
+		if err := os.WriteFile(p, []byte(x), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(p, releaseExtraMax+1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -434,5 +444,48 @@ func TestRemoveImportDownloadWithDataKeepsLibraryTrack(t *testing.T) {
 	}
 	if got := m.tracksOnDisk(t); len(got) != 3 {
 		t.Fatalf("library files after the download was deleted with its data: %v", got)
+	}
+}
+
+// A release by hand of an album whose booklet is too large to delete by
+// itself, with the real engine: the library keeps its tracks, the booklet
+// stays where it was downloaded, the torrent's own copies of the tracks go.
+func TestManualReleaseLeavesBookletOnDisk(t *testing.T) {
+	ctx := context.Background()
+	m := newRealMusic(t)
+	const name = "Артист - Альбом (2001)"
+	meta, ih := m.album(t, name, 3, "Front.png", "Booklet.pdf")
+	if _, err := m.svc.o.DB.Exec(`INSERT INTO acquisitions (infohash, kind, tmdb_id, title, year, added_by, meta_json)
+		VALUES (?, 'music', 0, 'Альбом', 2001, 1, '{"artist":"Артист"}')`, ih); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.eng.AddTorrentFile(ctx, meta, torrent.AddOptions{Mode: torrent.ModeDownload,
+		SaveDir: filepath.Join(m.root, "torrents", "music"), AddedBy: 1}); err != nil {
+		t.Fatal(err)
+	}
+	m.organized(t, ih)
+	m.scan(t)
+	if n := len(m.tracksOnDisk(t)); n != 3 {
+		t.Fatalf("%d library tracks, want 3", n)
+	}
+	if err := m.svc.ReleaseNow(ctx, ih); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(m.tracksOnDisk(t)); n != 3 {
+		t.Fatalf("%d library tracks after the release, want 3", n)
+	}
+	var left []string
+	es, err := os.ReadDir(filepath.Join(m.root, "torrents", "music", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		left = append(left, e.Name())
+	}
+	if !slices.Equal(left, []string{"Booklet.pdf", "Front.png"}) {
+		t.Fatalf("left on the disk: %v", left)
+	}
+	if got := m.repo.Unbound; !slices.Equal(got, []string{ih}) {
+		t.Fatalf("unbound %v", got)
 	}
 }

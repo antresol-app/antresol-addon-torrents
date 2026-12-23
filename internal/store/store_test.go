@@ -39,11 +39,11 @@ func versions(t *testing.T, d *sql.DB) []int {
 }
 
 // TestStore_MigratesFresh: a new torrents.db gets the twelve replayed
-// migrations, the addon's own ones (0013–0019) and the family's tables; no core
+// migrations, the addon's own ones (0013–0021) and the family's tables; no core
 // table is referenced (a follow of user 42 goes in with no users table).
 func TestStore_MigratesFresh(t *testing.T) {
 	d := open(t, filepath.Join(t.TempDir(), "torrents.db"))
-	if got, want := versions(t, d), []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}; !slices.Equal(got, want) {
+	if got, want := versions(t, d), []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}; !slices.Equal(got, want) {
 		t.Fatalf("versions %v, want %v", got, want)
 	}
 	for _, tbl := range []string{"torrents", "torrent_pieces", "sources", "acquisitions", "follows", "release_attempts", "release_switch_failures", "pinned_releases"} {
@@ -150,7 +150,7 @@ func TestStore_Reopen(t *testing.T) {
 	}
 	d.Close()
 	d = open(t, p)
-	if got := versions(t, d); len(got) != 20 {
+	if got := versions(t, d); len(got) != 21 {
 		t.Fatalf("versions %v", got)
 	}
 	var n int
@@ -256,5 +256,28 @@ func TestFollowQuality(t *testing.T) {
 	}
 	if want := `[1:1:"" 2:0:"" 3:1:""]`; fmt.Sprint(got) != want {
 		t.Fatalf("follows %v, want %s", got, want)
+	}
+}
+
+// TestUnbindRemoved (0021): the downloads the admin removed are to be
+// unbound; a released one is unbound already, one listed again keeps its ref.
+func TestUnbindRemoved(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "torrents.db")
+	d := open(t, p)
+	for _, q := range []string{
+		`INSERT INTO download_history (infohash, kind, ended_at, end_reason) VALUES
+		  ('aa', 'series', 'x', 'removed'), ('bb', 'movie', 'x', 'released'), ('cc', 'movie', 'x', 'removed'), ('direct-1', 'album', 'x', 'direct')`,
+		`INSERT INTO torrents (infohash, name, mode, save_dir, added_at) VALUES ('CC', 'x', 'download', '/t', 'x')`,
+		`DELETE FROM schema_migrations WHERE version = 21`,
+	} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	d.Close()
+	d = open(t, p)
+	var got string
+	if err := d.QueryRow(`SELECT group_concat(infohash) FROM pending_unbinds`).Scan(&got); err != nil || got != "aa" {
+		t.Fatalf("pending unbinds %q %v, want aa", got, err)
 	}
 }

@@ -158,6 +158,56 @@ func (f *relFx) bigFile(t *testing.T, name string, size int64, selected bool) st
 	return p
 }
 
+// copied makes the library's file a copy of the torrent's, not a link, with
+// the source's time or a later one.
+func (f *relFx) copied(t *testing.T, text string, sameAge bool) {
+	t.Helper()
+	if err := os.Remove(f.lib); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Dir(f.lib), filepath.Base(f.lib), text)
+	sameTime(t, f.video, f.lib)
+	if !sameAge {
+		late := time.Now().Add(time.Hour)
+		if err := os.Chtimes(f.lib, late, late); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// sameTime gives file to the modification time of file from.
+func sameTime(t *testing.T, from, to string) {
+	t.Helper()
+	fi, err := os.Stat(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(to, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// album makes the torrent's video a track of the library, with a booklet
+// beside it: a large scan, a small one and a PDF.
+func (f *relFx) album(t *testing.T) (scan, cover, pdf string) {
+	t.Helper()
+	dir := filepath.Dir(f.video)
+	track := filepath.Join(dir, "01 Track.flac")
+	lib := filepath.Join(f.e.root, "media/music", "01 Track.flac")
+	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Rename(f.video, track), os.Link(track, lib)); err != nil {
+		t.Fatal(err)
+	}
+	f.h.files[0].Path, f.h.files[0].FullPath = "Матрица.1999/01 Track.flac", track
+	f.e.lib.Library.Files[0].Path = lib
+	f.e.lib.Library.Refs = map[string][]string{f.ih: {lib}}
+	f.video, f.lib = track, lib
+	f.acq(t, KindMusic, 0, true)
+	return f.bigFile(t, "Scan 1.png", releaseExtraMax+1, true), f.bigFile(t, "cover.jpg", 1000, true), f.bigFile(t, "Booklet.pdf", 1000, true)
+}
+
 var errBoom = errors.New("boom")
 
 // TestReleaseRules: a finished, organized movie is releasable; each
@@ -207,12 +257,22 @@ func TestReleaseRules(t *testing.T) {
 		{relCase{"comic not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Том 2.cbz") }}, false},
 		{relCase{"comic rar not in the library", "not_in_library", func(t *testing.T, f *relFx) { f.otherFile(t, "Том 3.cbr") }}, false},
 		{relCase{"library file is another file of the same name", "not_in_library", func(t *testing.T, f *relFx) {
-			// a copy, not a link: the library has no file of the torrent's
+			// neither a link nor a copy, only as big and as old
 			other := filepath.Join(f.e.root, "media/movies", "Другое (2000)", "Другое (2000).mkv")
-			writeFile(t, filepath.Dir(other), filepath.Base(other), "video bytes")
+			writeFile(t, filepath.Dir(other), filepath.Base(other), "other bytes")
+			sameTime(t, f.video, other)
 			f.e.lib.Library.Files[0].Path = other
 			f.e.lib.Library.Refs = map[string][]string{f.ih: {other}}
 		}}, false},
+		{relCase{"library file is a copy", "", func(t *testing.T, f *relFx) { f.copied(t, "video bytes", true) }}, true},
+		{relCase{"library copy changed since", "not_in_library", func(t *testing.T, f *relFx) { f.copied(t, "video bytes", false) }}, false},
+		{relCase{"one library copy, two files alike", "not_in_library", func(t *testing.T, f *relFx) {
+			f.copied(t, "video bytes", true)
+			p := writeFile(t, filepath.Dir(f.video), "twin.mkv", "video bytes")
+			sameTime(t, f.video, p)
+			f.h.files = append(f.h.files, torrent.FileInfo{Index: 2, Path: "x/twin.mkv", FullPath: p, Size: 11, Progress: 1, Selected: true})
+		}}, false},
+		{relCase{"film with a big picture", "extra_files", func(t *testing.T, f *relFx) { f.bigFile(t, "poster.png", releaseExtraMax+1, true) }}, false},
 		{relCase{"big extra file", "extra_files", func(t *testing.T, f *relFx) { f.bigFile(t, "bonus.iso", releaseExtraMax+1, true) }}, false},
 		{relCase{"small extra file", "", func(t *testing.T, f *relFx) { f.bigFile(t, "cover.jpg", releaseExtraMax, true) }}, true},
 		{relCase{"big file not selected", "", func(t *testing.T, f *relFx) { f.bigFile(t, "bonus.iso", releaseExtraMax*5, false) }}, true},
@@ -702,5 +762,95 @@ func testReleaseInPlace(t *testing.T, where string, manual bool) {
 				t.Fatalf("unbound %v", got)
 			}
 		}
+	}
+}
+
+// An album's booklet keeps the sweep off, but not the admin: the torrent
+// goes, its scans stay on the disk.
+func TestManualReleaseKeepsBooklet(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	scan, cover, pdf := f.album(t)
+	if r, err := f.e.svc.releaseReason(ctx, f.ih, false); err != nil || r != reasonNotInLibrary {
+		t.Fatalf("the sweep's reason %q %v", r, err)
+	}
+	keep, err := f.e.svc.bookletKeep(ctx, f.ih)
+	if err != nil || keep == nil {
+		t.Fatalf("no booklet to keep: %v", err)
+	}
+	if !keep(scan) || !keep(cover) || !keep(pdf) || keep(f.nfo) || keep(f.video) {
+		t.Fatal("the booklet is kept whole, and nothing else")
+	}
+	if err := f.e.svc.ReleaseNow(ctx, f.ih); err != nil {
+		t.Fatal(err)
+	}
+	if !f.e.eng.removed[f.ih] || f.e.eng.removedData[f.ih] {
+		t.Fatal("an engine that cannot spare files must delete none")
+	}
+	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != f.ih {
+		t.Fatalf("unbound %v", got)
+	}
+}
+
+// A track the library lacks still keeps an album with a booklet.
+func TestManualReleaseAlbumTrackMissing(t *testing.T) {
+	f := newRelFx(t)
+	f.album(t)
+	f.otherFile(t, "02 Track.flac")
+	if err := f.e.svc.ReleaseNow(context.Background(), f.ih); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("released without a track in the library: %v", err)
+	}
+}
+
+// Removing a download from the list unbinds its ref, at once or (the core
+// unreachable) with the next sweep; the removal itself succeeds.
+func TestRemoveUnbinds(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	f.e.lib.Library.UnbindErr = errBoom
+	if err := f.e.svc.Remove(ctx, f.ih, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.pendingUnbinds(t); n != 1 {
+		t.Fatalf("%d pending unbinds, want 1", n)
+	}
+	f.e.lib.Library.UnbindErr = nil
+	f.e.svc.ReleaseSweep(ctx)
+	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != f.ih || f.pendingUnbinds(t) != 0 {
+		t.Fatalf("unbound %v, %d pending", got, f.pendingUnbinds(t))
+	}
+
+	g := newRelFx(t)
+	if err := g.e.svc.Remove(ctx, "ffff", false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a torrent that is not listed: %v", err)
+	}
+	if got := g.e.lib.Library.Unbound; len(got) != 0 {
+		t.Fatalf("unbound %v, which was not listed", got)
+	}
+}
+
+// files.release of a ref whose torrent is gone unbinds it; one that is only
+// not loaded (its row is there) keeps it.
+func TestReleaseRefOfGoneTorrent(t *testing.T) {
+	ctx := context.Background()
+	f := newRelFx(t)
+	const gone, row = "00000000000000000000000000000000000000aa", "00000000000000000000000000000000000000bb"
+	if _, err := f.e.svc.o.DB.Exec(`INSERT INTO torrents (infohash, name, mode, save_dir, added_at) VALUES (?, 'x', 'download', '/t', 'x')`, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.svc.ReleaseRef(ctx, row); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a torrent with a row: %v", err)
+	}
+	if err := f.e.svc.ReleaseRef(ctx, strings.ToUpper(gone)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.e.lib.Library.Unbound; len(got) != 1 || got[0] != gone {
+		t.Fatalf("unbound %v", got)
+	}
+	if err := f.e.svc.ReleaseRef(ctx, f.ih); err != nil {
+		t.Fatal(err)
+	}
+	if !f.e.eng.removed[f.ih] {
+		t.Fatal("a listed torrent is released as by hand")
 	}
 }

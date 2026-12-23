@@ -198,7 +198,7 @@ func main() {
 			Remove:  func(ctx context.Context, ih string) error { return svc.Acq.Remove(ctx, ih, false) },
 			Changed: pusher.Changed,
 			// the media optimizer's «Отпустить»: as «Отпустить сейчас»
-			Release: svc.Acq.ReleaseNow,
+			Release: svc.Acq.ReleaseRef,
 			Push:    pusher.PushNow,
 		}).Register(hooks)
 		// «Переезд»: what the old services have that does not move, for

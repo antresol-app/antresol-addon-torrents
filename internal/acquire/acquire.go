@@ -2252,15 +2252,24 @@ func (s *Service) Organizing(ih string) bool {
 // library folder) leaves those, and the folders holding them. Taking a
 // title out of the library is the title page's delete (files.ItemDelete).
 // A download that was put into the library stays in «История»
-// (HistoryRemoved).
+// (HistoryRemoved). The library's files are no longer tied to it: its ref
+// is unbound, later when the core does not answer now.
 func (s *Service) Remove(ctx context.Context, ih string, deleteData bool) error {
-	return s.removeAs(ctx, ih, deleteData, HistoryRemoved)
+	listed := !IsDirect(ih) && !s.leftList(ih)
+	err := s.removeAs(ctx, ih, deleteData, HistoryRemoved, nil)
+	if listed && s.leftList(ih) {
+		if uerr := s.unbind(ctx, strings.ToLower(ih)); uerr != nil {
+			s.log.Warn("unbind a removed torrent", "infohash", ih, "err", uerr)
+		}
+	}
+	return err
 }
 
-// removeAs is Remove with why the download leaves (its history row's
-// reason).
-func (s *Service) removeAs(ctx context.Context, ih string, deleteData bool, reason string) error {
-	err := s.remove(ctx, ih, deleteData, reason)
+// removeAs is Remove, the ref left bound, with why the download leaves (its
+// history row's reason) and which of its files stay on the disk besides the
+// library's (also, nil: none).
+func (s *Service) removeAs(ctx context.Context, ih string, deleteData bool, reason string, also func(string) bool) error {
+	err := s.remove(ctx, ih, deleteData, reason, also)
 	if err == nil || s.leftList(ih) {
 		s.removed(ih)
 	}
@@ -2277,7 +2286,7 @@ func (s *Service) leftList(ih string) bool {
 	return !listed
 }
 
-func (s *Service) remove(ctx context.Context, ih string, deleteData bool, reason string) error {
+func (s *Service) remove(ctx context.Context, ih string, deleteData bool, reason string, also func(string) bool) error {
 	if IsDirect(ih) {
 		return s.removeDirect(ctx, ih)
 	}
@@ -2286,7 +2295,13 @@ func (s *Service) remove(ctx context.Context, ih string, deleteData bool, reason
 			if dk, root, keep, ok, err := s.libraryKeep(ctx, ih); err != nil {
 				return err
 			} else if ok {
+				if also != nil {
+					library := keep
+					keep = func(p string) bool { return also(p) || library(p) }
+				}
 				return dk.RemoveKeeping(ctx, ih, root, keep)
+			} else if also != nil {
+				deleteData = false // the engine cannot spare them: nothing goes
 			}
 		}
 		return s.o.Engine.Remove(ctx, ih, deleteData)

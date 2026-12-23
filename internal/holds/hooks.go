@@ -35,8 +35,8 @@ type Hooks struct {
 	// Changed (optional) is told after a hook changed a download (the
 	// Pusher's Changed).
 	Changed func()
-	// Release (optional) lets a torrent go as «Отпустить сейчас» does
-	// (acquire.Service.ReleaseNow); without it files.release is not
+	// Release (optional) lets a torrent go as «Отпустить сейчас» does, or
+	// the ref of one that is gone (acquire.Service.ReleaseRef); without it files.release is not
 	// answered. Push (optional) pushes the holds at once (the Pusher's
 	// PushNow), so the core sees them gone when files.release answers.
 	Release func(ctx context.Context, ih string) error
