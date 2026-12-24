@@ -150,7 +150,7 @@ func TestIdleEscalatesToReconnect(t *testing.T) {
 	}
 	leech.mu.Lock()
 	leech.reqs.mu.Lock()
-	leech.reqs.get(&pcA.Peer).unchoked = true
+	leech.reqs.get(pcA).unchoked = true
 	leech.reqs.mu.Unlock()
 	n0 := leech.idleNudges.Load()
 	leech.mu.Unlock()

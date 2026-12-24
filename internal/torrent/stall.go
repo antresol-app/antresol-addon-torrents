@@ -56,7 +56,7 @@ func (rt *reqTracker) install(cb *atorrent.Callbacks) {
 			remote = pc.RemoteAddr.String()
 		}
 		rt.mu.Lock()
-		rt.get(&pc.Peer).remote = remote
+		rt.get(pc).remote = remote
 		rt.mu.Unlock()
 	})
 	prevMsg := cb.ReadMessage
@@ -68,7 +68,7 @@ func (rt *reqTracker) install(cb *atorrent.Callbacks) {
 			return
 		}
 		rt.mu.Lock()
-		if pr := rt.peers[&pc.Peer]; pr != nil {
+		if pr := rt.peers[pc]; pr != nil {
 			pr.unchoked = m.Type == pp.Unchoke
 		}
 		rt.mu.Unlock()
@@ -80,7 +80,7 @@ func (rt *reqTracker) install(cb *atorrent.Callbacks) {
 		}
 		rt.mu.Lock()
 		// Only update a live conn's record; never resurrect a closed one.
-		if pr := rt.peers[&pc.Peer]; pr != nil {
+		if pr := rt.peers[pc]; pr != nil {
 			pr.listenPort = m.Port
 		}
 		rt.mu.Unlock()
@@ -221,7 +221,7 @@ func (e *Engine) checkIdle(en *entry, now time.Time) {
 		return
 	}
 	for _, pc := range t.PeerConns() {
-		sp, unchoked, ok := e.reqs.snapshot(&pc.Peer)
+		sp, unchoked, ok := e.reqs.snapshot(pc)
 		if !ok || !unchoked || !hasAny(pc, wanted) {
 			continue
 		}
