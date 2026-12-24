@@ -12,8 +12,8 @@ import (
 
 // FileSeason is the season of a release's file p ("/"-separated): the code
 // in its name (S03E01, S03), else the nearest folder naming exactly one
-// season («Season 3», «Suits.S03.1080p»); 0 when none does, or the nearest
-// folder naming seasons names several («S01-S03»).
+// season («Season 3», «Suits.S03.1080p»), else a leading «3.01» (dotEpisode);
+// 0 when none does.
 func FileSeason(p string) int {
 	if s := release.Parse(path.Base(p)).Season; s > 0 {
 		return s
@@ -21,7 +21,33 @@ func FileSeason(p string) int {
 	if s, _, _ := dashep.SeasonEpisodes(p); s > 0 {
 		return s // «Show 3rd Season - 05.mkv»
 	}
-	return FolderSeason(p)
+	if s := FolderSeason(p); s > 0 {
+		return s
+	}
+	s, _, _ := dotEpisode(path.Base(p))
+	return s
+}
+
+// reDotEpisode: a name that starts with season, dot and a two-digit episode or
+// range («5.01 ● House M.D..mkv», «6.01-02 Title.mkv»); not a date
+// («10.02.2020») nor a part's number («03. Title»).
+var reDotEpisode = regexp.MustCompile(`^\s*(\d{1,2})\.(\d{2})(?:\s?[-–]\s?(\d{2}))?(?:\s|$)`)
+
+// dotEpisode reads reDotEpisode of a file's name; zeros when it is none.
+func dotEpisode(base string) (season, ep, end int) {
+	m := reDotEpisode.FindStringSubmatch(strings.TrimSuffix(base, path.Ext(base)))
+	if m == nil {
+		return 0, 0, 0
+	}
+	season, _ = strconv.Atoi(m[1])
+	ep, _ = strconv.Atoi(m[2])
+	if season == 0 || ep == 0 {
+		return 0, 0, 0
+	}
+	if last, _ := strconv.Atoi(m[3]); last > ep {
+		end = last
+	}
+	return season, ep, end
 }
 
 // FolderSeason is the season the nearest folder of p naming seasons names

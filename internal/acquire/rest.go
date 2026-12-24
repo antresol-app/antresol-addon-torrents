@@ -192,7 +192,7 @@ func (p RestPlan) Limit(n int) (RestPlan, int) {
 func (s RestStep) Requests(tmdbID int, quality string) []AcquireRequest {
 	one := func(episode int) AcquireRequest {
 		return AcquireRequest{TMDBID: tmdbID, Kind: KindSeries, Season: s.Season, Episode: episode, Mode: ModeDownload,
-			Quality: quality, Resolution: quality, Background: true}
+			Quality: quality, Resolution: quality, Background: true, OnlyMissing: true}
 	}
 	if len(s.Episodes) == 0 {
 		return []AcquireRequest{one(0)}

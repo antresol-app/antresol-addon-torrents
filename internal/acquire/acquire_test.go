@@ -368,9 +368,13 @@ type fakeIndexer struct {
 	err       error                               // what Search fails with
 	bg        []bool                              // each search's ctx was a background one (indexer.Background)
 	reuse     []bool                              // each search's ctx was a reusing one (indexer.Reuse)
+	onSearch  func() indexer.SearchResponse       // answers Search, off the lock
 }
 
 func (f *fakeIndexer) Search(ctx context.Context, q indexer.SearchRequest) (indexer.SearchResponse, error) {
+	if f.onSearch != nil {
+		return f.onSearch(), nil
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, q)

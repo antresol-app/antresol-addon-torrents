@@ -208,15 +208,15 @@ func TestRestPlan_Shape(t *testing.T) {
 func TestRestStep_Requests(t *testing.T) {
 	for _, q := range []string{"720p", "1080p", "2160p", ""} {
 		got := RestStep{Season: 2}.Requests(42, q)
-		want := []AcquireRequest{{TMDBID: 42, Kind: KindSeries, Season: 2, Mode: ModeDownload, Quality: q, Resolution: q, Background: true}}
+		want := []AcquireRequest{{TMDBID: 42, Kind: KindSeries, Season: 2, Mode: ModeDownload, Quality: q, Resolution: q, Background: true, OnlyMissing: true}}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%q: %+v", q, got)
 		}
 	}
 	got := RestStep{Season: 3, Episodes: []int{2, 4}}.Requests(7, "720p")
 	want := []AcquireRequest{
-		{TMDBID: 7, Kind: KindSeries, Season: 3, Episode: 2, Mode: ModeDownload, Quality: "720p", Resolution: "720p", Background: true},
-		{TMDBID: 7, Kind: KindSeries, Season: 3, Episode: 4, Mode: ModeDownload, Quality: "720p", Resolution: "720p", Background: true},
+		{TMDBID: 7, Kind: KindSeries, Season: 3, Episode: 2, Mode: ModeDownload, Quality: "720p", Resolution: "720p", Background: true, OnlyMissing: true},
+		{TMDBID: 7, Kind: KindSeries, Season: 3, Episode: 4, Mode: ModeDownload, Quality: "720p", Resolution: "720p", Background: true, OnlyMissing: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)

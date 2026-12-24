@@ -370,6 +370,15 @@ func episodeOf(f File, j Job, all []File) (season, ep, end int) {
 		}
 	}
 	if ep == 0 {
+		if se, first, last := dotEpisode(base); first > 0 {
+			// «5.01 ● House M.D..mkv»; a folder naming another season wins
+			// (FileSeason)
+			if fs := FolderSeason(filepath.ToSlash(f.Path)); fs == 0 || fs == se {
+				return j.Seasons.Range(se, first, last)
+			}
+		}
+	}
+	if ep == 0 {
 		if e := markedEpisode(base); e > 0 {
 			// «Барон (3 сер.)», «5 серия», «Серия 07»
 			return j.Seasons.Range(season, e, 0)

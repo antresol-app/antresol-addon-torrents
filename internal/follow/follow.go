@@ -948,7 +948,7 @@ func (c *check) series(ctx context.Context) error {
 	fresh := map[string]bool{}
 	since := c.now.AddDate(0, 0, -freshDays).Format("2006-01-02")
 	for _, t := range targets {
-		reqs = append(reqs, acquire.AcquireRequest{TMDBID: c.f.TMDBID, Kind: acquire.KindSeries, Season: t.Season, Episode: t.Episode, Background: true})
+		reqs = append(reqs, acquire.AcquireRequest{TMDBID: c.f.TMDBID, Kind: acquire.KindSeries, Season: t.Season, Episode: t.Episode, Background: true, OnlyMissing: true})
 		labels = append(labels, t.label())
 		if latestAir(seasons, t) >= since {
 			fresh[t.label()] = true
@@ -1086,6 +1086,10 @@ func (c *check) queue(ctx context.Context, reqs []acquire.AcquireRequest, labels
 		req.Mode, req.UserID, req.UserUID, req.Resolution = acquire.ModeDownload, by.ID, by.UID, c.f.Resolution
 		got, err := s.Acquire.Acquire(ctx, req)
 		switch {
+		case err == nil && got.Served:
+			// it began to download elsewhere since the plan was made: not
+			// this follow's download, so none to miss later (Queued)
+			delete(c.st.Tried, l)
 		case err == nil:
 			delete(c.st.Tried, l)
 			c.st.Queued[l] = c.now

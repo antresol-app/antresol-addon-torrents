@@ -76,6 +76,21 @@ func seasonFiles(entries []torrent.FileEntry, season int, m *animeseason.Map) ([
 	return out, nil
 }
 
+// unreadPack: the release says several seasons and none of its videos tells
+// its season. One season cannot be taken out of it, and whole it is every
+// season for a request of one: an automatic pick passes it over.
+func unreadPack(entries []torrent.FileEntry, title string) bool {
+	if !indexer.MultiSeason(title) {
+		return false
+	}
+	for _, f := range entries {
+		if !f.Padding && organize.IsVideo(f.Path) && organize.FileSeason(f.Path) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // releaseTitle is the release name of a pick (rel), else the magnet's
 // display name.
 func releaseTitle(rel json.RawMessage, magnet string) string {
@@ -244,6 +259,9 @@ func (s *Service) addSeason(ctx context.Context, req AcquireRequest, a *acquisit
 	files, perEpisode, err := requestFiles(entries, req, s.animeMap(ctx, req.Kind, req.TMDBID))
 	if err != nil {
 		return nil, nil, err
+	}
+	if files == nil && automaticPick(req) && unreadPack(entries, releaseTitle(opt.Release, magnet)) {
+		return nil, nil, uerr(ErrNoFiles, fmt.Sprintf(msgNoSeasonFiles, req.Season))
 	}
 	opt.Files = files
 	h, err := s.o.Engine.AddTorrentFile(ctx, mf, opt)

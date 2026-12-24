@@ -35,6 +35,7 @@ type fakeAcq struct {
 	active, maxActive int
 	delay             time.Duration
 	note              string // AcquireResult.Note of each download
+	served            bool   // AcquireResult.Served of each
 	bg                []bool // each call's ctx was a background one (indexer.Background)
 }
 
@@ -57,7 +58,7 @@ func (f *fakeAcq) Acquire(ctx context.Context, r acquire.AcquireRequest) (acquir
 	if err != nil {
 		return acquire.AcquireResult{}, err
 	}
-	return acquire.AcquireResult{InfoHash: "ih", Status: "downloading", Note: f.note}, nil
+	return acquire.AcquireResult{InfoHash: "ih", Status: "downloading", Note: f.note, Served: f.served}, nil
 }
 
 func (f *fakeAcq) Pending(context.Context) ([]acquire.PendingAcquisition, error) {
@@ -253,6 +254,28 @@ func TestSkipsPending(t *testing.T) {
 	}
 	if g := e.get(f.ID); g.Missing != 2 || g.LastChecked == nil || g.LastError != "" {
 		t.Fatalf("follow %+v", g)
+	}
+}
+
+// What began to download elsewhere after the plan was made is not this
+// follow's: not reported as queued, nor waited for a week once it is gone.
+func TestServedElsewhereNotQueued(t *testing.T) {
+	e := newEnv(t)
+	e.episodes(42, 1, 1, 2, 3, 4, 5, 6, 7)
+	e.acq.served = true
+	f := e.add("series", 42)
+	res, err := e.svc.Check(context.Background(), f.ID)
+	if err != nil || len(res.Queued) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, r := range e.acq.requests() {
+		if !r.OnlyMissing {
+			t.Fatalf("request %+v", r)
+		}
+	}
+	_, st, err := e.svc.load(context.Background(), f.ID)
+	if err != nil || len(st.Queued) != 0 {
+		t.Fatalf("state %+v %v", st, err)
 	}
 }
 

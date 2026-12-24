@@ -392,6 +392,10 @@ type AcquireRequest struct {
 	// request may spend more than webFetchBudget on pack file lists.
 	// Never from a client.
 	Background bool `json:"-"`
+	// OnlyMissing: the request fills a gap a plan found («Докачивать новые»,
+	// the series' rest): what the library has got since is not downloaded.
+	// Never from a client.
+	OnlyMissing bool `json:"-"`
 	// Poster: the cover of a book, audiobook or comic the client showed
 	// (kept only when it is an Open Library cover).
 	Poster string `json:"poster,omitempty"`
@@ -439,9 +443,12 @@ type AcquireResult struct {
 	FileIndex int    `json:"fileIndex"`
 	StreamURL string `json:"streamUrl"`
 	Status    string `json:"status"`
-	// Existing: the album was downloading already; this is that download
+	// Existing: the title was downloading already; this is that download
 	// (no second copy is started), or the picked songs were added to it.
 	Existing bool `json:"existing,omitempty"`
+	// Served: nothing was started, a download or the library has it
+	// (alreadyServed).
+	Served bool `json:"-"`
 	// Note: what the admin should know about where the songs go (Russian;
 	// localized by the API), e.g. msgNoAlbumFolder.
 	Note string `json:"note,omitempty"`
@@ -1238,6 +1245,12 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 		a = acquisition{Kind: req.Kind, TMDBID: req.TMDBID, Title: d.Title, Year: d.Year, Season: req.Season, Episode: req.Episode}
 		tmdbPoster = d.Poster
 	}
+	auto := automaticPick(req)
+	if auto {
+		if res, ok, err := s.alreadyServed(ctx, req); err != nil || ok {
+			return res, err
+		}
+	}
 	// note: what the asker should know of the pick (AcquireResult.Note)
 	note := ""
 	// running: a download of this album that runs already ("": none)
@@ -1303,10 +1316,16 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 			opt.ItemID = &id
 		}
 	}
-	if seasonPackRequest(req) {
+	if auto || seasonPackRequest(req) {
 		// a second season of the same pack waits for the first to be added
 		// and recorded, then joins it (growSeason) instead of being lost
 		defer s.series.lock(req.TMDBID)()
+	}
+	if auto {
+		// another request may have added it while this one searched
+		if res, ok, err := s.alreadyServed(ctx, req); err != nil || ok {
+			return res, err
+		}
 	}
 	var h torrent.Handle
 	var sel selection
