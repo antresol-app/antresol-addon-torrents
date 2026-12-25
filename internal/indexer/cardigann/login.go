@@ -279,9 +279,15 @@ func (r *Runner) formLogin(ctx context.Context, loginURL string, headers map[str
 	}
 	form, err := queryFirst(doc.Selection, formSel)
 	if err != nil || form.Length() == 0 {
+		if r.signedIn(landing, doc) {
+			// the session still lives (a search that a bot check answered
+			// looked like a lost one): such a site sends its login page's
+			// visitor on to a page without the form
+			return nil
+		}
 		body := r.text(landing)
 		title := strings.TrimSpace(doc.Find("title").First().Text())
-		r.log().Info("cardigann: no login form", "url", loginURL, "status", landing.status, "solved", landing.solved,
+		r.log().Info("cardigann: no login form", "url", loginURL, "page", landing.url.String(), "status", landing.status, "solved", landing.solved,
 			"title", title, "head", pageHead(body, 300))
 		if challengePage(body) {
 			// a bot check in place of the page (Cloudflare's, DDoS-Guard's),
@@ -518,6 +524,17 @@ func (r *Runner) verifyLogin(ctx context.Context) error {
 		return loginFailed(i18n.Errorf("сайт не принял вход"))
 	}
 	return nil
+}
+
+// signedIn: the page doc, answered as resp, shows the mark of a signed-in
+// visitor (login.test.selector); false for a definition that names none.
+func (r *Runner) signedIn(resp *response, doc *goquery.Document) bool {
+	t := r.Def.Login.Test
+	if t == nil || t.Selector == "" || resp.status != http.StatusOK {
+		return false
+	}
+	m, err := compileSelector(t.Selector)
+	return err == nil && doc.FindMatcher(m).Length() > 0
 }
 
 // loginNeeded is CardigannRequestGenerator.CheckIfLoginIsNeeded.

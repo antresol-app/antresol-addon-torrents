@@ -146,3 +146,60 @@ func TestRutrackerCaptchaHint(t *testing.T) {
 		})
 	}
 }
+
+// The site sends a signed-in visitor of its login page on to the index: a
+// source that signs in again while its session lives is signed in, not
+// failed for the form that is not there.
+func TestRutrackerSignsInAgainWithALiveSession(t *testing.T) {
+	refuse := false
+	mux := http.NewServeMux()
+	logged := func(r *http.Request) bool {
+		c, err := r.Cookie("bb_session")
+		return err == nil && c.Value == "0-1-abc"
+	}
+	page := func(w http.ResponseWriter, body string) {
+		w.Header().Set("Content-Type", "text/html; charset=windows-1251")
+		w.Write(cp1251(t, `<html><head><title>RuTracker.org</title></head><body>`+body+`</body></html>`))
+	}
+	mux.HandleFunc("/forum/index.php", func(w http.ResponseWriter, r *http.Request) {
+		if logged(r) {
+			page(w, `<a id="logged-in-username">alex</a>`)
+			return
+		}
+		page(w, `<a href="login.php">Вход</a>`)
+	})
+	mux.HandleFunc("/forum/login.php", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			http.SetCookie(w, &http.Cookie{Name: "bb_session", Value: "0-1-abc", Path: "/"})
+			http.Redirect(w, r, "/forum/index.php", http.StatusFound)
+			return
+		}
+		if logged(r) {
+			http.Redirect(w, r, "/forum/index.php", http.StatusFound)
+			return
+		}
+		page(w, `<form id="login-form-full" action="login.php" method="post"><input name="login_username"><input type="password" name="login_password"></form>`)
+	})
+	mux.HandleFunc("/forum/tracker.php", func(w http.ResponseWriter, r *http.Request) {
+		if refuse {
+			refuse = false
+			w.WriteHeader(http.StatusForbidden) // looks like a lost session
+			return
+		}
+		page(w, `<a id="logged-in-username">alex</a><div id="search-results"><table><tbody>`+strings.Replace(rutrackerRow, "%s", rutrackerFullSeason, 1)+`</tbody></table></div>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	e := newEnv(t)
+	e.reload()
+	ctx := context.Background()
+	s, err := e.m.Add(ctx, "rutracker", map[string]string{"username": "alex", "password": "x", "sitelink": srv.URL + "/"})
+	if err != nil || s.Status != StatusOK {
+		t.Fatalf("%v, status %q: %s", err, s.Status, s.LastError)
+	}
+	refuse = true
+	resp, err := e.m.Search(ctx, SearchRequest{Text: "Сёгун", Kind: "series", Season: 1})
+	if err != nil || len(resp.Releases) != 1 {
+		t.Fatalf("%v, releases = %+v, failed = %+v", err, resp.Releases, resp.Failed)
+	}
+}
