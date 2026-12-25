@@ -57,6 +57,17 @@ settings:
       2: по убыванию
       1: по возрастанию
 
+# the topic's page and its .torrent share the id; Cloudflare may keep the
+# file back, the page (through FlareSolverr) still has the magnet
+download:
+  topic:
+    param: t
+    file: forum/dl.php
+    page: forum/viewtopic.php
+    magnet:
+      selector: a.magnet-link
+      attribute: href
+
 search:
   paths:
     - path: forum/tracker.php

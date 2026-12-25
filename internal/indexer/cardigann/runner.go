@@ -282,6 +282,9 @@ func (r *Runner) Download(ctx context.Context, link string) (DownloadResult, err
 	if err := r.setup(); err != nil {
 		return DownloadResult{}, err
 	}
+	if file, page, ok := r.topicLinks(link); ok {
+		return r.downloadTopic(ctx, file, page)
+	}
 	if err := r.ensureLogin(ctx); err != nil {
 		return DownloadResult{}, err
 	}

@@ -199,6 +199,19 @@ type Download struct {
 	// e-book file), not a torrent. Runner.OpenDirect follows the selectors
 	// to the file; Download refuses such a definition.
 	Direct bool `yaml:"direct"`
+	// Topic (Vault extension): a release has a topic page beside its
+	// .torrent, both known by the id in the link's query; a link to either
+	// is a release link (topic.go).
+	Topic *TopicBlock `yaml:"topic"`
+}
+
+// TopicBlock is Download.Topic: the .torrent is File?Param=id; when the
+// site keeps it back, Magnet is read on Page?Param=id.
+type TopicBlock struct {
+	Param  string         `yaml:"param"`
+	File   string         `yaml:"file"`
+	Page   string         `yaml:"page"`
+	Magnet *SelectorField `yaml:"magnet"`
 }
 
 // SelectorField is a download-page selector.

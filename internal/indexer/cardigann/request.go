@@ -114,6 +114,8 @@ type request struct {
 	follow      bool
 	// limit is the largest body accepted (0: maxPageBody)
 	limit int64
+	// noSolver: a bot check is an error (FlareSolverr would be of no use)
+	noSolver bool
 }
 
 type response struct {
@@ -188,6 +190,9 @@ func (r *Runner) do(ctx context.Context, req *request) (*response, error) {
 		}
 	}
 	if isChallenge(resp) {
+		if req.noSolver {
+			return nil, fmt.Errorf("%w (%s)", ErrCloudflare, r.Def.Name)
+		}
 		if r.FlareSolverr == "" {
 			return nil, fmt.Errorf("%w: %w (%s)", ErrCloudflare, ErrNoSolver, r.Def.Name)
 		}
