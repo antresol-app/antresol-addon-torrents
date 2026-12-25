@@ -250,8 +250,12 @@ type Service struct {
 	// series serialises the season requests of a series (seriesLock).
 	series seriesLocks
 
-	mu         sync.Mutex
-	organizing map[string]bool
+	mu sync.Mutex
+	// readyPlaced: by infohash, the files of a series still downloading that
+	// are in the library already (placeReady); lost on a restart, when they
+	// are placed again, which changes nothing.
+	readyPlaced map[string]map[string]bool
+	organizing  map[string]bool
 	// removing: Remove is dropping the torrent; no organize may start.
 	removing map[string]bool
 	// lastAdult: the last EventLibraryProgress sent (JSON; publishProgress)
@@ -598,6 +602,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-disk.C:
 			s.checkDisk()
 			s.reconcile(ctx) // organize anything a missed hook or restart left
+			s.placeReady(ctx)
 		case <-prune.C:
 			s.prune(ctx)
 		case now := <-auto.C:
@@ -2435,6 +2440,12 @@ func (s *Service) startOrganize(ih string, manual bool) { s.startOrganizeJob(ih,
 // startOrganizeJob organizes in the background; force skips the
 // other-album check (OrganizeJob.Force).
 func (s *Service) startOrganizeJob(ih string, manual, force bool) {
+	s.startJob(ih, func() { s.organize(s.root, ih, manual, force) })
+}
+
+// startJob runs an organize job of download ih in the background, one at a
+// time per download; none starts while one runs or ih is being removed.
+func (s *Service) startJob(ih string, job func()) {
 	s.mu.Lock()
 	if s.organizing[ih] || s.removing[ih] {
 		s.mu.Unlock()
@@ -2463,7 +2474,7 @@ func (s *Service) startOrganizeJob(ih string, manual, force bool) {
 		case <-s.root.Done():
 			return
 		}
-		s.organize(s.root, ih, manual, force)
+		job()
 	}()
 }
 
@@ -2509,29 +2520,8 @@ func (s *Service) organize(ctx context.Context, ih string, manual, force bool) {
 			return
 		}
 	}
-	job := OrganizeJob{
-		Kind: a.Kind, Title: a.Title, Year: a.Year, TMDBID: a.TMDBID, Season: a.Season, Episode: a.Episode,
-		Files: filesOf(files), MoviesDir: s.o.MoviesDir, SeriesDir: s.o.SeriesDir,
-		MusicDir: s.o.MusicDir, EbooksDir: s.o.EbooksDir, AudiobooksDir: s.o.AudiobooksDir, ComicsDir: s.o.ComicsDir,
-		Artist: a.Meta.Artist, Author: a.Meta.Author, Release: a.Meta.Release, Aliases: a.Meta.Aliases, HandPicked: a.Meta.HandPicked, Force: force,
-		Picked: a.Meta.Picked, RequestedRoot: a.Meta.RequestedRoot, AlbumDir: a.Meta.AlbumDir, AlbumDirs: a.Meta.AlbumDirs,
-	}
-	job.Seasons = s.animeMap(ctx, a.Kind, a.TMDBID)
-	if s.o.FFprobe != "" && (a.Kind == KindMovie || a.Kind == KindSeries) {
-		job.Probe = organize.MediaProber(s.o.FFprobe)
-	}
-	if sf := s.o.Library; sf != nil && a.Kind == KindSeries {
-		if dir, err := sf.SeriesFolder(ctx, s.o.SeriesDir, int64(a.TMDBID)); err == nil {
-			job.SeriesFolder = dir
-		}
-	}
-	if he := s.o.Library; he != nil && a.Kind == KindSeries && a.TMDBID > 0 {
-		have, herr := he.HaveEpisodes(ctx, int64(a.TMDBID))
-		if herr != nil {
-			s.log.Warn("episodes in the library", "infohash", ih, "err", herr) // organize all of them
-		}
-		job.Have = have
-	}
+	job := s.organizeJob(ctx, a, files)
+	job.Force = force
 	paths, err := organize.Organize(ctx, job)
 	if err == nil && s.o.Library != nil {
 		err = s.importPlaced(ctx, ih, a.Kind, paths)
@@ -2589,6 +2579,35 @@ func (s *Service) organize(ctx context.Context, ih string, manual, force bool) {
 	}
 	s.publish(events.LibraryUpdated, map[string]any{"infoHash": ih, "kind": a.Kind, "tmdbId": a.TMDBID, "extId": a.ExtID, "title": a.Title})
 	s.finished(Finished{Key: ih, Kind: a.Kind, Title: a.Title, Year: a.Year, AddedByUID: a.AddedByUID})
+}
+
+// organizeJob is the job placing files, those of download a, with what the
+// library has of the title.
+func (s *Service) organizeJob(ctx context.Context, a acquisition, files []torrent.FileInfo) OrganizeJob {
+	job := OrganizeJob{
+		Kind: a.Kind, Title: a.Title, Year: a.Year, TMDBID: a.TMDBID, Season: a.Season, Episode: a.Episode,
+		Files: filesOf(files), MoviesDir: s.o.MoviesDir, SeriesDir: s.o.SeriesDir,
+		MusicDir: s.o.MusicDir, EbooksDir: s.o.EbooksDir, AudiobooksDir: s.o.AudiobooksDir, ComicsDir: s.o.ComicsDir,
+		Artist: a.Meta.Artist, Author: a.Meta.Author, Release: a.Meta.Release, Aliases: a.Meta.Aliases, HandPicked: a.Meta.HandPicked,
+		Picked: a.Meta.Picked, RequestedRoot: a.Meta.RequestedRoot, AlbumDir: a.Meta.AlbumDir, AlbumDirs: a.Meta.AlbumDirs,
+	}
+	job.Seasons = s.animeMap(ctx, a.Kind, a.TMDBID)
+	if s.o.FFprobe != "" && (a.Kind == KindMovie || a.Kind == KindSeries) {
+		job.Probe = organize.MediaProber(s.o.FFprobe)
+	}
+	if sf := s.o.Library; sf != nil && a.Kind == KindSeries {
+		if dir, err := sf.SeriesFolder(ctx, s.o.SeriesDir, int64(a.TMDBID)); err == nil {
+			job.SeriesFolder = dir
+		}
+	}
+	if he := s.o.Library; he != nil && a.Kind == KindSeries && a.TMDBID > 0 {
+		have, herr := he.HaveEpisodes(ctx, int64(a.TMDBID))
+		if herr != nil {
+			s.log.Warn("episodes in the library", "infohash", a.InfoHash, "err", herr) // organize all of them
+		}
+		job.Have = have
+	}
+	return job
 }
 
 // importPlaced puts what organize placed into the library in one import

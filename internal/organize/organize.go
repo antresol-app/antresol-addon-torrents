@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,6 +59,10 @@ type Job struct {
 	// a season pack places only the others (no second copy next to an
 	// existing episode). The torrent still seeds all of them.
 	Have map[[2]int]bool
+	// Ready (optional), by File.FullPath: the files downloaded so far. A
+	// series' torrent still downloading is planned from all its Files (the
+	// names are read together), and only these are placed.
+	Ready map[string]bool
 	// Seasons (optional): the anime seasons of the title, when its releases
 	// count seasons TMDB does not have (animeseason): a file named «S3 -
 	// 05» is placed as the TMDB episode it is.
@@ -221,6 +226,10 @@ func plan(j Job) ([]placement, error) {
 				continue
 			}
 			seen[dst] = true
+			if j.Ready != nil && !j.Ready[f.FullPath] {
+				had++ // later
+				continue
+			}
 			if (hasAll(j.Have, season, ep, end) || episodeOnDisk(dst)) && !placedBefore(f.FullPath, dst) {
 				had++ // in the library already (another file): keep that one
 				continue
@@ -571,6 +580,9 @@ func Organize(ctx context.Context, j Job) ([]string, error) {
 	}
 	if len(ps) == 0 {
 		return nil, nil // nothing new for the library (see Job.Have)
+	}
+	if j.Ready != nil {
+		j.Files = slices.DeleteFunc(slices.Clone(j.Files), func(f File) bool { return !j.Ready[f.FullPath] })
 	}
 	var out []string
 	for _, p := range ps {
