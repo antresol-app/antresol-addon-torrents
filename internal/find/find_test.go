@@ -103,6 +103,10 @@ func (f *fakeAcq) TitleProgress(_ context.Context, kind string, tmdbID, season i
 	return acquire.TitleProgress{}, false
 }
 
+func (f *fakeAcq) EpisodesProgress(_ context.Context, tmdbID int) []acquire.EpisodeProgress {
+	return []acquire.EpisodeProgress{{Season: 1, Episode: tmdbID, Status: "active", Done: 1, Size: 2}}
+}
+
 func (f *fakeAcq) TitlesProgress(ctx context.Context, keys []acquire.TitleKey) map[acquire.TitleKey]acquire.TitleProgress {
 	f.mu.Lock()
 	f.batches++

@@ -12,6 +12,7 @@ import { downloadPinnedEpisodes, ID, playPinned } from '../api'
 import { useT } from '../i18n'
 import { releaseLink, ReleaseTable } from '../shared/ReleaseTable'
 import { inputPath, useAcquire, type AcquireTarget } from '../shared/useAcquire'
+import { useEpisodeDownloads, type EpisodeDownloads } from './useEpisodeDownloads'
 import styles from '../titlepage/TitlePanels.module.css'
 
 const { Sheet, Toast } = ui
@@ -24,6 +25,8 @@ export const WATCH_WAY = `${ID}:watch.now`
 /** The kinds a tap prefers once the profile chose «Смотреть сейчас» last (the pin covers the release). */
 const PREFER = ['pinned', 'torrent'] as const
 
+/** `downloads`: a core older than 0.8.99 knows nothing of it and shows none. */
+type Play = EpisodePlay & { downloads?: EpisodeDownloads }
 type At = { season: number; episode: number }
 
 export function useEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
@@ -32,6 +35,7 @@ export function useEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
   const navigate = useNavigate()
   const user = useUser()
   const { state, run, reset, track, cancel } = useAcquire()
+  const downloads = useEpisodeDownloads(kind === 'series' && user && !user.isKid ? tmdbId : null)
   const [releases, setReleases] = useState<At | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const [note, setNote] = useState<{ text: string; error?: boolean; key: number } | null>(null)
@@ -102,7 +106,7 @@ export function useEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
   )
 
   // one answer per state the guide needs (the core re-runs on a new one)
-  const answer = useMemo<EpisodePlay>(
+  const answer = useMemo<Play>(
     () => ({
       play(ep: TitleEpisode, src: EpisodeSource) {
         const { ctx: c, run: go, navigate: nav, track: begin } = live.current
@@ -131,11 +135,12 @@ export function useEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
         )
       },
       prefer,
+      downloads,
       node,
     }),
     // node changes with what it shows; the functions read the latest values
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [prefer, releases, picked, state, note, title, kind, tmdbId, user?.isAdmin],
+    [prefer, downloads, releases, picked, state, note, title, kind, tmdbId, user?.isAdmin],
   )
   // a kid plays only the library (the core gives a kid no addon entries anyway)
   if (!user || user.isKid) return null

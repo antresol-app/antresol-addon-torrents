@@ -26,6 +26,7 @@ type Acquire interface {
 	Acquire(ctx context.Context, req acquire.AcquireRequest) (acquire.AcquireResult, error)
 	TitleProgress(ctx context.Context, kind string, tmdbID, season int) (acquire.TitleProgress, bool)
 	TitlesProgress(ctx context.Context, keys []acquire.TitleKey) map[acquire.TitleKey]acquire.TitleProgress
+	EpisodesProgress(ctx context.Context, tmdbID int) []acquire.EpisodeProgress
 	CancelTitle(ctx context.Context, kind string, tmdbID, season int, keep string) (int, error)
 	Promote(ctx context.Context, ih string, force bool) (string, error)
 	ReleaseFiles(ctx context.Context, req acquire.ReleaseFilesRequest) (acquire.ReleaseFiles, error)
@@ -102,6 +103,7 @@ func Register(mux *http.ServeMux, d Deps) {
 	h := &handlers{d}
 	mux.Handle("GET /api/discover", httpx.Adults(http.HandlerFunc(h.discover)))
 	mux.Handle("GET /api/releases", httpx.Adults(http.HandlerFunc(h.releases)))
+	mux.Handle("GET /api/series/{tmdbId}/downloading", httpx.Adults(http.HandlerFunc(h.episodesProgress)))
 	mux.Handle("GET /api/series/{tmdbId}/anime-seasons", httpx.Adults(http.HandlerFunc(h.animeSeasons)))
 	mux.Handle("POST /api/acquire", httpx.Adults(http.HandlerFunc(h.acquire)))
 	mux.Handle("GET /api/acquire/progress", httpx.Adults(http.HandlerFunc(h.titleProgress)))

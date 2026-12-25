@@ -232,6 +232,17 @@ export function getTitleProgressBatched(tq: TitleQuery, signal?: AbortSignal): P
   })
 }
 
+/** GET x/series/<tmdbId>/downloading: the episodes of a series that download now. */
+export interface EpisodeProgress {
+  season: number
+  episode: number
+  status: 'active' | 'paused'
+  done: number
+  size: number
+}
+export const getEpisodesProgress = async (tmdbId: number, signal?: AbortSignal) =>
+  (await api.get<{ episodes?: EpisodeProgress[] } | undefined>(`series/${tmdbId}/downloading`, signal))?.episodes ?? []
+
 /** «Отменить загрузку»: stops and deletes a title's unfinished downloads. */
 export const cancelTitleDownload = (tq: { kind: string; tmdbId: number; season?: number }) =>
   api.post<{ cancelled: number }>('acquire/cancel', { kind: tq.kind, tmdbId: tq.tmdbId, season: tq.season ?? 0 })

@@ -198,6 +198,17 @@ func (h *handlers) titlesProgress(w http.ResponseWriter, r *http.Request) {
 	addonkit.WriteJSON(w, http.StatusOK, out)
 }
 
+// GET /api/series/{tmdbId}/downloading → {"episodes":[{season, episode,
+// status, done, size}]}: the episodes that download now (the guide's rows).
+func (h *handlers) episodesProgress(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("tmdbId"))
+	if err != nil || id <= 0 {
+		httpx.WriteErr(w, r, http.StatusBadRequest, "Неизвестный фильм или сериал")
+		return
+	}
+	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"episodes": h.Acquire.EpisodesProgress(r.Context(), id)})
+}
+
 // parseTitleKey reads "kind:tmdbId" or "kind:tmdbId:season" (a movie or a series).
 func parseTitleKey(t string) (acquire.TitleKey, bool) {
 	parts := strings.Split(t, ":")

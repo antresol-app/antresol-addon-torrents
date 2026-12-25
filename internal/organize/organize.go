@@ -536,6 +536,30 @@ func seasonDash(f File, all []File) (season, ep int) {
 	return s, e
 }
 
+// FileEpisodes are the episodes the videos among files go to when they are
+// organized as a download of season and episode (0: none asked for), by
+// Path: {season, episode}; a file whose episode nothing tells is left out.
+func FileEpisodes(files []string, season, episode int, m *animeseason.Map) map[string][][2]int {
+	var videos []File
+	for _, p := range files {
+		if IsVideo(p) {
+			videos = append(videos, File{Path: p})
+		}
+	}
+	j := Job{Kind: library.KindSeries, Season: season, Episode: episode, Seasons: m}
+	out := map[string][][2]int{}
+	for _, f := range videos {
+		s, first, last := episodeOf(f, j, videos)
+		if first <= 0 {
+			continue
+		}
+		for n := first; n <= max(first, last); n++ {
+			out[f.Path] = append(out[f.Path], [2]int{s, n})
+		}
+	}
+	return out
+}
+
 // SeriesEpisodes are the episodes plan places the video files paths of a
 // series torrent as (episodeOf; season, episode: the request), each
 // {season, first, last}; a file it cannot tell is left out; m: the title's

@@ -51,9 +51,23 @@ func TestReadyEpisodesArePlacedWhileTheRestDownloads(t *testing.T) {
 		}
 	}
 	e1, e2, e3 := "Доктор Хаус - S01E01.mkv", "Доктор Хаус - S01E02.mkv", "Доктор Хаус - S02E01.mkv"
+	downloading := func(want ...EpisodeProgress) {
+		t.Helper()
+		if got := e.svc.EpisodesProgress(ctx, 1408); !slices.Equal(got, want) {
+			t.Fatalf("downloading %+v, want %+v", got, want)
+		}
+	}
+	at := func(season, episode int, status string, done, size int64) EpisodeProgress {
+		return EpisodeProgress{Season: season, Episode: episode, Status: status, Done: done, Size: size}
+	}
+	size := h.files[0].Size
 	step()
+	downloading(at(1, 1, "active", size/2, size), at(1, 2, "active", size/2, size), at(2, 1, "active", size/2, size))
 	h.files[1].Progress = 1
+	// downloaded, not in the library yet
+	downloading(at(1, 1, "active", size/2, size), at(1, 2, "active", size, size), at(2, 1, "active", size/2, size))
 	step(e2)
+	downloading(at(1, 1, "active", size/2, size), at(2, 1, "active", size/2, size))
 	h.files[0].Progress = 1
 	step(e1, e2)
 	step(e1, e2)
@@ -69,6 +83,7 @@ func TestReadyEpisodesArePlacedWhileTheRestDownloads(t *testing.T) {
 	if got := placed(); !slices.Equal(got, []string{e1, e2, e3}) {
 		t.Fatalf("placed %q", got)
 	}
+	downloading()
 	if a, _ := e.svc.acquisition(ctx, ih); !a.OrganizedAt.Valid || a.Error != "" {
 		t.Fatalf("not organized at the end: %+v", a)
 	}
