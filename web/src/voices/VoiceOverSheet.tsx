@@ -14,7 +14,7 @@ import { tr, useT } from '../i18n'
 import type { VoiceOverCandidate, VoiceOverCoverage, VoiceOverDownload, VoiceOverEpisode, VoiceOvers } from '../types'
 import styles from './VoiceOverSheet.module.css'
 
-const { Button, Sheet, Spinner } = ui
+const { Button, ProgressBar, Sheet, Spinner } = ui
 
 export interface VoiceOverSheetProps {
   /** The film or series (library item id). */
@@ -278,16 +278,7 @@ function DownloadState({ studio, download: d }: { studio: string; download?: Voi
   if (!d || !d.done) {
     return (
       <div className={styles.progress}>
-        <div
-          className={styles.bar}
-          role="progressbar"
-          aria-label={t('vo.progressAria', { studio })}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-        >
-          <span style={{ width: `${pct}%` }} />
-        </div>
+        <ProgressBar value={d?.progress ?? 0} label={t('vo.progressAria', { studio })} />
         <span className={styles.meta}>{t('vo.progress', { pct: formatPercent(pct) })}</span>
       </div>
     )

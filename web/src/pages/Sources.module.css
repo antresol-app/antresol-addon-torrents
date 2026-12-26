@@ -25,7 +25,8 @@
   width: 100%;
   margin-top: var(--s-3);
   text-align: left;
-  font: 400 13px / 1.45 var(--font-text);
+  font: var(--t-footnote);
+  line-height: 1.45;
 }
 .importResult ul {
   margin: var(--s-1h) 0 0;
@@ -110,6 +111,7 @@
   gap: var(--s-3h);
 }
 .formLogo {
+  /* ds-allow: a drawn monogram tile: its corner a quarter of its side, its letter drawn to it */
   display: grid;
   place-items: center;
   flex: none;
@@ -149,13 +151,14 @@
   display: block;
   margin-bottom: var(--s-2);
   padding-left: var(--s-1);
-  font: 600 13px / 1.2 var(--font-text);
+  font: var(--t-footnote-em);
+  line-height: 1.2;
   color: var(--label-2);
 }
 /* a form's pop-up: the width and height of the text fields around it */
 .select {
   width: 100%;
-  height: 46px;
+  height: var(--control-h-field);
   justify-content: space-between;
   border-radius: var(--r-control);
 }

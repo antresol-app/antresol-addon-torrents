@@ -4,7 +4,7 @@
   flex-direction: column;
   gap: var(--s-3);
   padding: var(--s-3h) var(--s-3h) var(--s-3);
-  border-radius: 16px;
+  border-radius: var(--r-window);
   background: var(--glass-fill);
   border: 1px solid var(--glass-border);
   transition: opacity var(--d-fast) var(--ease-out);
@@ -22,6 +22,7 @@
   gap: var(--s-3);
 }
 .logo {
+  /* ds-allow: a drawn monogram tile standing for a site's mark, not a control */
   display: grid;
   place-items: center;
   flex: none;
@@ -48,14 +49,16 @@
 }
 .status {
   min-height: 20px;
-  padding-right: 36px;
-  font: 500 14px / 1.35 var(--font-text);
+  padding-right: var(--control-h-sm);
+  font: var(--t-toast);
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .backup {
   margin-top: var(--s-1);
-  padding-right: 36px;
-  font: 400 13px / 1.35 var(--font-text);
+  padding-right: var(--control-h-sm);
+  font: var(--t-footnote);
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .ok {

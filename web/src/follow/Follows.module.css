@@ -16,7 +16,7 @@
   align-items: start;
   gap: 0 var(--s-3h);
   padding: var(--s-3);
-  border-radius: 16px;
+  border-radius: var(--r-window);
   background: var(--glass-fill);
   border: 1px solid var(--glass-border);
 }
@@ -45,7 +45,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--s-0);
 }
 .name {
   font: var(--t-headline);
@@ -67,11 +67,13 @@
   color: var(--label-2);
 }
 .missing {
-  font: 600 13px / 1.3 var(--font-text);
+  font: var(--t-footnote-em);
+  line-height: 1.3;
   color: var(--accent);
 }
 .complete {
-  font: 600 13px / 1.3 var(--font-text);
+  font: var(--t-footnote-em);
+  line-height: 1.3;
   color: var(--success);
 }
 .error {
@@ -111,7 +113,7 @@
     grid-template-columns: auto minmax(0, 1fr);
   }
   .poster {
-    width: 52px;
+    width: 52px; /* ds-allow: a poster's width, not a control's */
     grid-row: auto;
   }
   .name {
@@ -136,7 +138,7 @@
   }
   .actions .remove {
     flex: none;
-    width: 40px;
+    width: var(--control-h-tool);
     padding: 0;
     justify-content: center;
   }

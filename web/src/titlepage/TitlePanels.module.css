@@ -59,7 +59,9 @@
   white-space: nowrap;
 }
 .followedOff {
-  font: 500 13px / 1 var(--font-text);
+  font: var(--t-footnote);
+  font-weight: var(--w-medium);
+  line-height: 1;
   color: var(--label-3);
 }
 @media (max-width: 699px) {

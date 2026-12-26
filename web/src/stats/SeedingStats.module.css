@@ -12,7 +12,7 @@
   gap: var(--s-1);
 }
 .tileValue {
-  font: 700 30px / 1.1 var(--font-display);
+  font: 700 30px / 1.1 var(--font-display); /* ds-allow: the figure of the core's statistics, no token at this size */
   letter-spacing: var(--track-tight);
   font-variant-numeric: tabular-nums;
 }

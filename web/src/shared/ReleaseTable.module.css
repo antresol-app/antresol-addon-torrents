@@ -29,11 +29,13 @@
 .sortCell {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--s-0);
   padding: var(--s-0) 0;
   border: 0;
   background: none;
-  font: 600 12px / 1.2 var(--font-text);
+  font: var(--t-caption);
+  font-weight: var(--w-semibold);
+  line-height: 1.2;
   color: var(--label-3);
   cursor: pointer;
 }
@@ -54,7 +56,8 @@
   min-width: 0;
 }
 .title {
-  font: 500 14px / 1.35 var(--font-text);
+  font: var(--t-toast);
+  line-height: 1.35;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -66,7 +69,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-1) var(--s-1h);
-  margin-top: 5px;
+  margin-top: var(--s-1);
   font: var(--t-footnote);
   color: var(--label-2);
 }
@@ -80,7 +83,9 @@
 }
 .size,
 .seeds {
-  font: 500 13px / 1 var(--font-text);
+  font: var(--t-footnote);
+  font-weight: var(--w-medium);
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--label-2);
   text-align: right;
@@ -89,7 +94,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 3px;
+  gap: var(--s-0);
   color: var(--success);
 }
 .actions {
@@ -117,7 +122,8 @@
   border: 0;
   background: transparent;
   color: var(--label-2);
-  font: 500 14px / 1 var(--font-text);
+  font: var(--t-toast);
+  line-height: 1;
 }
 .failed {
   display: flex;
@@ -212,7 +218,7 @@
   .sortRow {
     display: flex;
     align-items: center;
-    gap: 18px;
+    gap: calc(var(--s-4) + var(--s-0));
   }
   .sortSeeds,
   .sortActions {
