@@ -2,7 +2,6 @@ package acquire
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
@@ -96,10 +95,6 @@ func (s *Service) libraryItem(ctx context.Context, a acquisition) (library.Item,
 // Wikidata) is off or does not answer (the core's playlist import says the
 // same).
 const CatalogOffline = "Каталог недоступен — проверьте интернет"
-
-// ErrCatalogOffline is CatalogOffline as an error (the playlist import
-// maps it).
-var ErrCatalogOffline = errors.New(CatalogOffline)
 
 // DiscoverMedia searches the catalog of a kind: MusicBrainz release groups
 // for music (Subtitle = artist; MatchedTrack when the album was found by a

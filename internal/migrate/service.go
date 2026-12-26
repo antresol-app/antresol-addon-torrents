@@ -81,13 +81,6 @@ type MigrationState struct {
 	SwitchedAt *time.Time `json:"switchedAt"`
 }
 
-// ReportSummary is a report in the history: no lines; Torrents counts the
-// qBittorrent torrents it moved («Вернуть раздачи в qBittorrent»).
-type ReportSummary struct {
-	*Report
-	Torrents int `json:"torrents"`
-}
-
 // Service is the addon's «Переезд»: its own run (the embedded Runner)
 // with Prowlarr, Sonarr, Radarr and qBittorrent registered, the leftovers
 // of the old services, «Перейти на Antresol» and giving the torrents back
