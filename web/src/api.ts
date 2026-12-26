@@ -144,7 +144,6 @@ export interface ReleasesQuery {
   /** An anime counting its own seasons: search its season N by the names its releases use. */
   animeSeason?: number
 }
-export const getReleases = (rq: ReleasesQuery, signal?: AbortSignal) => api.get<ReleaseSearch>(`releases${qs({ ...rq })}`, signal)
 
 type ReleaseLine = ReleaseProgress & { done?: boolean; error?: string }
 

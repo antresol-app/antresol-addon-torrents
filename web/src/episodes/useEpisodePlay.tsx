@@ -30,7 +30,7 @@ type Play = EpisodePlay & { downloads?: EpisodeDownloads }
 type At = { season: number; episode: number }
 
 export function useEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
-  const { kind, tmdbId, title, poster } = ctx
+  const { kind, tmdbId, title } = ctx
   const t = useT()
   const navigate = useNavigate()
   const user = useUser()

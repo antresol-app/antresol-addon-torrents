@@ -29,7 +29,7 @@ const polls = new Map<string, Poll>()
 /** Nothing more to learn: every byte is there. */
 const complete = (s: StreamStatus) => s.size > 0 && s.done >= s.size
 
-function start(key: string, ih: string, idx: number): Poll {
+function start(ih: string, idx: number): Poll {
   const ac = new AbortController()
   const p: Poll = { status: null, readers: new Set(), stop: () => {} }
   let timer: number | undefined
@@ -66,7 +66,7 @@ export function useWatchStatus(w: { ih: string; idx: number } | null): StreamSta
     (onChange: () => void) => {
       if (!w) return () => {}
       let p = polls.get(key)
-      if (!p) polls.set(key, (p = start(key, w.ih, w.idx)))
+      if (!p) polls.set(key, (p = start(w.ih, w.idx)))
       p.readers.add(onChange)
       return () => {
         p.readers.delete(onChange)

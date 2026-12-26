@@ -11,5 +11,3 @@ export function MyFollows() {
     </div>
   )
 }
-
-export default MyFollows
