@@ -3,12 +3,9 @@ package strings
 import . "github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 
 // Keys of the full build's admin API (follows, import, migration, release
-// preferences, sources, «Найти и добавить», torrent files in «Файлы»,
-// a torrent stream's subtitle files).
+// preferences, sources, «Найти и добавить», torrent files in «Файлы»).
 func init() {
 	Register(EN, map[string]string{
-		"Файл субтитров слишком большой": "The subtitle file is too large",
-		"Не удалось прочитать субтитры":  "Couldn’t read the subtitles",
 		"Не удалось остановить раздачу этих файлов, поэтому они остались на месте. Попробуйте ещё раз": "Couldn’t stop seeding these files, so they stayed where they were. Try again",
 		"Не удалось отпустить торрент. Попробуйте ещё раз":                                             "Couldn’t release the torrent. Try again",
 		"%s. Файлы остались на месте":                                                                  "%s. The files stayed where they were",
@@ -53,7 +50,5 @@ func init() {
 		"Источник не найден":                            "Torrent source not found",
 		"Описание этого трекера не найдено":             "This tracker’s definition wasn’t found",
 		"Недоступно в детском профиле":                  "Not available in a kid profile",
-		"Слишком много одновременных потоков":           "Too many simultaneous streams",
-		"Не удалось прочитать видео из раздачи. Возможно, она ещё не начала загружаться": "Couldn’t read the video from the torrent. It may not have started downloading yet",
 	})
 }
