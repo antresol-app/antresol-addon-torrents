@@ -45,4 +45,5 @@ jobs:
           node-version: ${{ steps.core.outputs.node }}
       - run: npm --prefix "$ANTRESOL_CORE/web" ci --ignore-scripts
       - run: make test
+      - run: make test-web
       - run: make build
