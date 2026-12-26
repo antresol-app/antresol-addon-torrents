@@ -521,3 +521,10 @@ func TestInputs_RemoveDuringRegister(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// size is the number of inputs kept (tests).
+func (in *Inputs) size() int {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return len(in.byID)
+}

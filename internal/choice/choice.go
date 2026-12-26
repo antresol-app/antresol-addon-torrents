@@ -125,16 +125,6 @@ func (s *Store) Default(ctx context.Context, kind string, tmdbID int, season, ep
 	return s.get(ctx, kind, tmdbID, "", season, episode)
 }
 
-// For is what the profile watches the title from without choosing: its own
-// choice, else the household's default (each only when it holds what is
-// asked).
-func (s *Store) For(ctx context.Context, kind string, tmdbID int, uid string, season, episode int) (Choice, bool, error) {
-	if c, ok, err := s.Own(ctx, kind, tmdbID, uid, season, episode); err != nil || ok {
-		return c, ok, err
-	}
-	return s.Default(ctx, kind, tmdbID, season, episode)
-}
-
 func (s *Store) get(ctx context.Context, kind string, tmdbID int, uid string, season, episode int) (Choice, bool, error) {
 	if s == nil || s.DB == nil || !validKind(kind) || tmdbID <= 0 {
 		return Choice{}, false, nil

@@ -253,3 +253,16 @@ func TestWriteState_NotInTheStartSecond(t *testing.T) {
 		t.Fatal(readState(dir))
 	}
 }
+
+// setClock replaces the start and the clock (tests); it returns the undo.
+func setClock(start time.Time, now func() time.Time, sleep func(time.Duration)) func() {
+	stateMu.Lock()
+	ps, cn, cs := processStart, clockNow, clockSleep
+	processStart, clockNow, clockSleep = start, now, sleep
+	stateMu.Unlock()
+	return func() {
+		stateMu.Lock()
+		processStart, clockNow, clockSleep = ps, cn, cs
+		stateMu.Unlock()
+	}
+}

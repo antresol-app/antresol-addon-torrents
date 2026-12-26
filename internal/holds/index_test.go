@@ -134,3 +134,8 @@ func mustMkdir(t *testing.T, p string) {
 		t.Fatal(err)
 	}
 }
+
+// Build is buildIn with no root missing on disk.
+func Build(list []Info, busy func(ih string) bool, itemOf func(ih string) int64, fileRoots []string) (holds []addonkit.Hold, outside int) {
+	return buildIn(list, busy, itemOf, fileRoots, nil)
+}

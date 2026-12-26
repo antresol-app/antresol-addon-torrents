@@ -50,9 +50,8 @@ type RemoteView struct {
 // the addon's settings (remote_store.go) and so survive a restart and an
 // addon update; they are never logged or answered.
 type remotes struct {
-	mu  sync.RWMutex
-	m   map[string]Remote
-	gen int // changes with every Set and Forget (the screen's cache key)
+	mu sync.RWMutex
+	m  map[string]Remote
 }
 
 func (r *remotes) get(id string) (Remote, bool) {
@@ -69,20 +68,12 @@ func (r *remotes) set(id string, v Remote) {
 		r.m = map[string]Remote{}
 	}
 	r.m[id] = v
-	r.gen++
 }
 
 func (r *remotes) forget(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.m, id)
-	r.gen++
-}
-
-func (r *remotes) generation() int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.gen
 }
 
 // ErrUnknownRemote: the source cannot be reached over the network.

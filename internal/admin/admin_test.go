@@ -204,7 +204,6 @@ type env struct {
 	defs         string
 	h            http.Handler
 	out          int
-	trick        bool
 }
 
 // newEnv: forced is ANTRESOL_TORRENTS_NO_SEEDING=on; saved is the stored

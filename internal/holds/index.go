@@ -109,7 +109,7 @@ func shapeOf(st torrent.Status) shape {
 	return sh
 }
 
-// Build makes the holds of list: one per torrent with metadata, keyed by
+// buildIn makes the holds of list: one per torrent with metadata, keyed by
 // its lower-case infohash, rooted at its own top-level file or folder,
 // listing every file (an unselected one of a partial download, a sparse
 // file holding boundary pieces, as Selected false: still protected).
@@ -119,17 +119,10 @@ func shapeOf(st torrent.Status) shape {
 // The core refuses a whole set holding a root outside the file browser's
 // roots (fileRoots, as /info reports them: symlinks resolved), so a hold
 // whose root, its symlinks resolved, is not at or inside one of them is
-// left out and counted in outside.
-//
-// Build is buildIn with no root missing on disk.
-func Build(list []Info, busy func(ih string) bool, itemOf func(ih string) int64, fileRoots []string) (holds []addonkit.Hold, outside int) {
-	return buildIn(list, busy, itemOf, fileRoots, nil)
-}
-
-// buildIn is Build where missing are the file browser's roots not on disk
-// (/info's missingRoots, as configured: a mount not up yet): a hold whose
-// root, as spelled, is at or inside one of them is inside, kept in the set
-// (the core keeps it, and it protects the path once it is there), never
+// left out and counted in outside. missing are the file browser's roots not
+// on disk (/info's missingRoots, as configured: a mount not up yet): a hold
+// whose root, as spelled, is at or inside one of them is inside, kept in the
+// set (the core keeps it, and it protects the path once it is there), never
 // counted outside.
 func buildIn(list []Info, busy func(ih string) bool, itemOf func(ih string) int64, fileRoots, missing []string) (holds []addonkit.Hold, outside int) {
 	roots := make([]string, 0, len(fileRoots))

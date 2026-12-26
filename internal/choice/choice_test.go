@@ -117,3 +117,13 @@ func TestRecordRefuses(t *testing.T) {
 		t.Fatal("a nil store has no choice")
 	}
 }
+
+// For is what the profile watches the title from without choosing: its own
+// choice, else the household's default (each only when it holds what is
+// asked).
+func (s *Store) For(ctx context.Context, kind string, tmdbID int, uid string, season, episode int) (Choice, bool, error) {
+	if c, ok, err := s.Own(ctx, kind, tmdbID, uid, season, episode); err != nil || ok {
+		return c, ok, err
+	}
+	return s.Default(ctx, kind, tmdbID, season, episode)
+}

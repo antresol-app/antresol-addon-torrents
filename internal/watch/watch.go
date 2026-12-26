@@ -289,13 +289,6 @@ func (in *Inputs) dropLater(warn string, ids ...string) {
 	}()
 }
 
-// size is the number of inputs kept (tests).
-func (in *Inputs) size() int {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-	return len(in.byID)
-}
-
 // Drop forgets the inputs of download ih and drops them at the core, in
 // the background (the removal never waits on the core).
 func (in *Inputs) Drop(ih string) {

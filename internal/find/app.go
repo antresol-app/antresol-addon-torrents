@@ -315,16 +315,6 @@ type appCall struct {
 	Quick   bool   `json:"quick"`
 }
 
-// readCall reads and checks a step or run body; false: the answer is
-// written.
-func (h *appHandlers) readCall(w http.ResponseWriter, r *http.Request) (appCall, *appRef, bool) {
-	var in appCall
-	if !httpx.Decode(w, r, &in) {
-		return in, nil, false
-	}
-	return h.checkCall(w, r, in)
-}
-
 // checkCall checks a title's call (not a card's: readAny); false: the
 // answer is written.
 func (h *appHandlers) checkCall(w http.ResponseWriter, r *http.Request, in appCall) (appCall, *appRef, bool) {

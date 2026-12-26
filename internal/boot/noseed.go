@@ -110,19 +110,6 @@ func SetProcessStart(t time.Time) {
 	stateMu.Unlock()
 }
 
-// setClock replaces the start and the clock (tests); it returns the undo.
-func setClock(start time.Time, now func() time.Time, sleep func(time.Duration)) func() {
-	stateMu.Lock()
-	ps, cn, cs := processStart, clockNow, clockSleep
-	processStart, clockNow, clockSleep = start, now, sleep
-	stateMu.Unlock()
-	return func() {
-		stateMu.Lock()
-		processStart, clockNow, clockSleep = ps, cn, cs
-		stateMu.Unlock()
-	}
-}
-
 // WriteState writes dataDir/no-seeding.state: a temp file, fsync, rename
 // into place, then the folder fsynced; a reader only ever sees a whole
 // value. The deploy check (deploy/torrents-addon-check.sh post) judges

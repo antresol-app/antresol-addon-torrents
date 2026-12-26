@@ -254,12 +254,6 @@ func (c *Client) open(ctx context.Context) (*site, atomFeed, *url.URL, error) {
 	return st, f, final, nil
 }
 
-// Test reads the root feed.
-func (c *Client) Test(ctx context.Context) error {
-	_, _, _, err := c.open(ctx)
-	return err
-}
-
 // CatalogHost reads the root feed and returns the catalog's host after
 // redirects.
 func (c *Client) CatalogHost(ctx context.Context) (string, error) {
@@ -268,15 +262,6 @@ func (c *Client) CatalogHost(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return st.host, nil
-}
-
-// Search finds books: Template, then SearchWith.
-func (c *Client) Search(ctx context.Context, q string) ([]Entry, error) {
-	t, err := c.Template(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.SearchWith(ctx, t, q)
 }
 
 // Template is a catalog's search template, found once for several queries.

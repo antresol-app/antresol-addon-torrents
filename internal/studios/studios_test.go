@@ -141,3 +141,13 @@ func TestStudios_Cached(t *testing.T) {
 		t.Fatalf("never read: %v", got)
 	}
 }
+
+// Merge is the studios a search scores with: the core's first, then own
+// (the addon's release prefs) without the ones already named (by
+// release.StudioKey). A nil Core gives own as it is.
+func (c *Core) Merge(ctx context.Context, own []string) []string {
+	if c == nil || c.Studios == nil {
+		return own
+	}
+	return release.MergeStudios(c.List(ctx), own)
+}

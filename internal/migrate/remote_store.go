@@ -53,7 +53,6 @@ func (r *remotes) load(m map[string]Remote) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.m = m
-	r.gen++
 }
 
 // keyMu makes the first use of the key one step.

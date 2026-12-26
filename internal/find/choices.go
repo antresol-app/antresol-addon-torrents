@@ -36,7 +36,7 @@ func watchKind(req acquire.AcquireRequest) bool {
 }
 
 // applyChoice gives a stream asked for without a release the one u watches
-// the title from (choice.Store.For); applied false: there is none.
+// the title from (watchChoice); applied false: there is none.
 func (h *handlers) applyChoice(ctx context.Context, u addonkit.User, req acquire.AcquireRequest) (acquire.AcquireRequest, bool) {
 	if h.Choices == nil || !watchKind(req) || strings.TrimSpace(req.ReleaseLink) != "" || req.TorrentFile != nil {
 		return req, false

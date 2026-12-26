@@ -297,3 +297,18 @@ func TestOPDSClientFollowsCatalogRedirects(t *testing.T) {
 		t.Fatalf("login kept on a subdomain: %v %q", err, sub.Header.Get("Authorization"))
 	}
 }
+
+// Test reads the root feed.
+func (c *Client) Test(ctx context.Context) error {
+	_, _, _, err := c.open(ctx)
+	return err
+}
+
+// Search finds books: Template, then SearchWith.
+func (c *Client) Search(ctx context.Context, q string) ([]Entry, error) {
+	t, err := c.Template(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.SearchWith(ctx, t, q)
+}

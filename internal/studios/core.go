@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 )
 
 // Core read timing: the core's list is read again once a minute (a
@@ -62,14 +60,4 @@ func (c *Core) List(ctx context.Context) []string {
 		}
 	}
 	return append([]string(nil), c.list...)
-}
-
-// Merge is the studios a search scores with: the core's first, then own
-// (the addon's release prefs) without the ones already named (by
-// release.StudioKey). A nil Core gives own as it is.
-func (c *Core) Merge(ctx context.Context, own []string) []string {
-	if c == nil || c.Studios == nil {
-		return own
-	}
-	return release.MergeStudios(c.List(ctx), own)
 }
