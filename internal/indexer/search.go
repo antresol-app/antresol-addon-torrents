@@ -87,6 +87,9 @@ type ScoredRelease struct {
 	// Covers: the TMDB episodes of an anime's release that counts its own
 	// seasons (set by the search's caller; nil: not told)
 	Covers *Covers
+	// Russian: the release comes from a Russian-language tracker (the
+	// ways.offers hook reads the language of a voice-over by it)
+	Russian bool
 }
 
 // Covers is a run of TMDB episodes, Episode..EpisodeEnd of Season
@@ -272,6 +275,9 @@ type found struct {
 // search timeout). A failing source never fails the whole search: it is
 // reported in Failed and marked with status error.
 func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, error) {
+	if !IsBackground(ctx) {
+		defer m.userSearch()()
+	}
 	queries := searchQueries(q)
 	if len(queries) == 0 {
 		return SearchResponse{}, errors.New("Пустой запрос")
@@ -557,7 +563,7 @@ func (m *Manager) assemble(ctx context.Context, q SearchRequest, prefs Prefs, ou
 	for _, c := range candidates {
 		c.Info = withTopic(release.Parse(c.Title), c.topic, want.Studios)
 		w := want
-		if russian[c.SourceID] {
+		if c.Russian = russian[c.SourceID]; c.Russian {
 			w.DefaultLang = "ru" // a Russian tracker names a translation only when it is not Russian
 		}
 		if q.Kind == "book" || q.Kind == "audiobook" {
@@ -747,6 +753,9 @@ func (m *Manager) searchSource(ctx context.Context, s Source, q SearchRequest, q
 			return nil, &solverPausedError{until: until}
 		}
 	}
+	if cardigann.IsGentle(ctx) && m.isFlaky(s.ID) {
+		return nil, errNotAsked // nobody asked for this search: a failing site is left alone
+	}
 	budget := m.sourceBudget(ctx, s.ID)
 	sctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -776,6 +785,11 @@ func (m *Manager) searchSource(ctx context.Context, s Source, q SearchRequest, q
 			}
 			if sctx.Err() != nil {
 				err = fmt.Errorf("%w: %w", errSourceTimeout, err)
+			}
+			if errors.Is(err, cardigann.ErrNotReady) {
+				// a gentle search stops here: nothing is learned of the
+				// source, and half an answer is not kept for the others
+				return nil, err
 			}
 			m.log.Info("indexer: search failed", "source", s.Name, "query", kw, "err", cardigann.RedactText(err.Error()))
 			if ok {

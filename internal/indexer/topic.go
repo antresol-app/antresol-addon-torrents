@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
+	"github.com/antresol-app/antresol-addon-torrents/internal/indexer/cardigann"
 )
 
 // A Russian tracker's release name often leaves out its voice-overs (and
@@ -197,7 +198,8 @@ func (m *Manager) readTopics(ctx context.Context, s Source, q SearchRequest, res
 		}
 		todo = append(todo, r.Details)
 	}
-	if len(todo) == 0 {
+	// a gentle search (a title's offers) asks no page: it takes what is kept
+	if len(todo) == 0 || cardigann.IsGentle(ctx) {
 		return out
 	}
 	run, err := m.runner(s)

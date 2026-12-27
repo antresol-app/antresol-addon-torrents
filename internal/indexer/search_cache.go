@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/antresol-app/antresol-addon-torrents/internal/indexer/cardigann"
 )
 
 // What one source answered to one query is reused for searchTTL, and
@@ -36,6 +38,7 @@ type flight struct {
 	done    chan struct{}
 	results []Result
 	err     error
+	gentle  bool // of a gentle search: it may give up where another would not
 }
 
 type searchCache struct {
@@ -56,17 +59,25 @@ func searchKey(s Source, q SearchRequest, queries []string) string {
 // searches (they must see a source's present state, and a paused one's
 // pause) and settling ones (a start does not take old answers) go straight
 // to the source unless they are of a run that reuses answers (Reuse), and
-// only an answer without an error is kept.
+// only an answer without an error is kept. What a person's settling search
+// heard is kept too, for those that reuse (the title's offers).
 func (m *Manager) cachedSearch(ctx context.Context, s Source, q SearchRequest, queries []string) ([]Result, error) {
 	reuse := Reusing(ctx)
 	if (IsBackground(ctx) && !reuse) || Settling(ctx) {
-		return m.searchSource(ctx, s, q, queries)
+		results, err := m.searchSource(ctx, s, q, queries)
+		if err == nil && !IsBackground(ctx) {
+			m.searches.mu.Lock()
+			m.searches.keep(searchKey(s, q, queries), results, m.now())
+			m.searches.mu.Unlock()
+		}
+		return results, err
 	}
 	ttl := searchTTL
 	if reuse {
 		ttl = reuseTTL
 	}
 	c, key := &m.searches, searchKey(s, q, queries)
+	gentle := cardigann.IsGentle(ctx)
 	for {
 		c.mu.Lock()
 		if a, ok := c.answers[key]; ok && m.now().Sub(a.at) < ttl {
@@ -80,12 +91,16 @@ func (m *Manager) cachedSearch(ctx context.Context, s Source, q SearchRequest, q
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			if f.err != nil && (errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded)) && ctx.Err() == nil {
-				continue // the asker it waited for left: ask again, as the leader now
+			if f.err != nil && ctx.Err() == nil && (errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded) || f.gentle && !gentle) {
+				continue // the asker it waited for left, or gave up where this one tries: ask again, as the leader now
 			}
 			return slices.Clone(f.results), f.err
 		}
-		f := &flight{done: make(chan struct{})}
+		if IsCacheOnly(ctx) {
+			c.mu.Unlock()
+			return nil, errNotAsked
+		}
+		f := &flight{done: make(chan struct{}), gentle: gentle}
 		if c.flights == nil {
 			c.flights = map[string]*flight{}
 		}

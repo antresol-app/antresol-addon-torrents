@@ -102,6 +102,10 @@ type Manager struct {
 
 	mu      sync.Mutex
 	runners map[int64]*cachedRunner
+	// users: the searches a person waits for now; idle is closed when the
+	// last one ends (see Idle)
+	users int
+	idle  chan struct{}
 	// resting: sources whose sign-in a tracker refused, left out of
 	// searches until then (see rest)
 	resting map[int64]time.Time

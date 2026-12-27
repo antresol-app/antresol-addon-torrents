@@ -160,6 +160,9 @@ func (r *Runner) ensureLogin(ctx context.Context) error {
 	if ok {
 		return nil
 	}
+	if IsGentle(ctx) {
+		return ErrNotReady
+	}
 	return r.signIn(ctx)
 }
 
@@ -614,6 +617,9 @@ func (r *Runner) fetchRelogin(ctx context.Context, req *request, needed func(*re
 	}
 	if strings.HasPrefix(resp.location, "magnet:") {
 		return resp, nil
+	}
+	if IsGentle(ctx) {
+		return nil, ErrNotReady
 	}
 	if err := r.signIn(ctx); err != nil {
 		return nil, err

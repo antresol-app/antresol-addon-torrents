@@ -191,7 +191,7 @@ func Score(r Result, info release.Info, want Wanted, p Prefs) (int, []string) {
 	}
 	// a favourite studio wins clearly, but not with 0–1 seeders or below
 	// 720p (a low-quality source without a resolution counts as below)
-	if r.Seeders >= 2 && (info.Resolution >= 720 || info.Resolution == 0 && !lowSource[info.Source]) {
+	if r.Seeders >= StartSources && (info.Resolution >= 720 || info.Resolution == 0 && !lowSource[info.Source]) {
 		if rank, name := favouriteStudio(r.Title, info, want.Studios); rank >= 0 {
 			score += studioBonus(rank)
 			reasons = append(reasons, fmt.Sprintf("любимая озвучка: %s", name))

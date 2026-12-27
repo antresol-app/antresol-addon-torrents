@@ -190,6 +190,9 @@ func (r *Runner) do(ctx context.Context, req *request) (*response, error) {
 		}
 	}
 	if isChallenge(resp) {
+		if IsGentle(ctx) {
+			return nil, ErrNotReady
+		}
 		if req.noSolver {
 			return nil, fmt.Errorf("%w (%s)", ErrCloudflare, r.Def.Name)
 		}
