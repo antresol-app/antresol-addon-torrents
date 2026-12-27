@@ -308,6 +308,7 @@ func TestReplaceKeepsDataWhenFilesShift(t *testing.T) {
 			t.Fatalf("%s: %+v", fi.Path, fi)
 		}
 	}
+	landed(t, e, ih2)
 	sameOnDisk(t, save, v2files...)
 	deadline := time.Now().Add(5 * time.Second)
 	for hooks.get() == 0 && time.Now().Before(deadline) {
@@ -315,6 +316,27 @@ func TestReplaceKeepsDataWhenFilesShift(t *testing.T) {
 	}
 	if n := hooks.get(); n != 1 {
 		t.Fatalf("OnComplete ran %d times once the new file was there, want 1", n)
+	}
+}
+
+// landed waits until every piece of ih is verified, so its bytes are on disk.
+// Status.Done is not that: it counts a chunk that came in before it is written.
+func landed(t *testing.T, e *Engine, ih string) {
+	t.Helper()
+	tt := recordTorrent(t, e, ih)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		left := 0
+		for i := range tt.NumPieces() {
+			if !tt.PieceState(i).Complete {
+				left++
+			}
+		}
+		if left == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d pieces of %s not verified", left, ih)
+		}
 	}
 }
 
@@ -578,7 +600,7 @@ func TestReplaceNeverWritesIntoAHardLinkedFile(t *testing.T) {
 	placeFiles(t, src, v2files...)
 	addVerified(t, seed, v2, ih2, ModeSeed, src, nil)
 	connect(t, e, seed, ih2)
-	waitFor(t, e, ih2, 30*time.Second, func(s Status) bool { return s.Size > 0 && s.Done == s.Size })
+	landed(t, e, ih2)
 	sameOnDisk(t, save, v2files...)
 	if b, err := os.ReadFile(lib); err != nil || !bytes.Equal(b, v1files[1].data) {
 		t.Fatalf("the library's file was written through the hard link (err %v)", err)
@@ -657,7 +679,7 @@ func TestReplaceWaitingSpaceNeverWritesIntoHardLink(t *testing.T) {
 	placeFiles(t, src, v2files...)
 	addVerified(t, seed, v2, ih2, ModeSeed, src, nil)
 	connect(t, e, seed, ih2)
-	waitFor(t, e, ih2, 30*time.Second, func(s Status) bool { return s.Size > 0 && s.Done == s.Size })
+	landed(t, e, ih2)
 	sameOnDisk(t, save, v2files...)
 	if b, err := os.ReadFile(lib); err != nil || !bytes.Equal(b, v1files[1].data) {
 		t.Fatalf("the library's file was written through the hard link (err %v)", err)
