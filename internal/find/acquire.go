@@ -66,6 +66,12 @@ func (h *handlers) acquire(w http.ResponseWriter, r *http.Request) {
 // replaces the title's unfinished download, an admin's download approves
 // the kids' requests of the title. The note is left in Russian.
 func (h *handlers) acquireAs(ctx context.Context, u addonkit.User, mine []string, req acquire.AcquireRequest) (acquire.AcquireResult, error) {
+	return h.acquireFor(ctx, u, mine, req, false)
+}
+
+// acquireFor is acquireAs; offered: the release was not chosen by hand (an
+// app started the best offer by itself), so no choice is kept for it.
+func (h *handlers) acquireFor(ctx context.Context, u addonkit.User, mine []string, req acquire.AcquireRequest, offered bool) (acquire.AcquireResult, error) {
 	req.UserID, req.UserUID = u.ID, u.UID
 	req.Langs = mine
 	req.Force = req.Force && u.IsAdmin // only an admin may download onto a full disk
@@ -89,7 +95,7 @@ func (h *handlers) acquireAs(ctx context.Context, u addonkit.User, mine []string
 	if err != nil {
 		return res, err
 	}
-	if chosen {
+	if chosen && !offered {
 		h.recordChoice(ctx, u, req, res)
 	}
 	if h.Added != nil {

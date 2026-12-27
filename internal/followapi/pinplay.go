@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/choice"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/tracking"
 	"github.com/antresol-app/antresol-addon-torrents/internal/pinned"
 	"github.com/antresol-app/antresol/addonkit"
@@ -50,6 +51,29 @@ func (d Deps) PinnedLink(ctx context.Context, u addonkit.User, kind string, tmdb
 		return "", false, fmt.Errorf("pinned link: %w", err)
 	}
 	return link, true, nil
+}
+
+// PinnedRelease is the release the title's pin plays when u may see the
+// title and it holds {season, episode} (a film, or the series as a whole:
+// neither); found false: no such pin. A pin whose files name no episode is
+// taken to hold it, as PlayPinned takes it.
+func (d Deps) PinnedRelease(ctx context.Context, u addonkit.User, kind string, tmdbID int64, season, episode int) (c choice.Choice, found bool, err error) {
+	t, pin, has, err := d.visiblePin(ctx, u, kind, tmdbID)
+	if err != nil || !has {
+		return choice.Choice{}, false, err
+	}
+	if kind != "movie" && episode > 0 {
+		if held := d.Pins.Episodes(ctx, t, pin.Files, nil); len(held) > 0 {
+			if _, ok := held[[2]int{season, episode}]; !ok {
+				return choice.Choice{}, false, nil
+			}
+		}
+	}
+	link, src, err := pinLink(pin)
+	if err != nil {
+		return choice.Choice{}, false, fmt.Errorf("pinned release: %w", err)
+	}
+	return choice.Choice{Link: link, SourceID: src, InfoHash: pin.InfoHash, ReleaseTitle: pin.ReleaseTitle}, true, nil
 }
 
 // visiblePin is the tracked title's pin when u may see the title; has

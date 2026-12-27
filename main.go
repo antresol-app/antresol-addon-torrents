@@ -30,6 +30,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/choice"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
 	"github.com/antresol-app/antresol-addon-torrents/internal/find"
 	"github.com/antresol-app/antresol-addon-torrents/internal/follow"
 	"github.com/antresol-app/antresol-addon-torrents/internal/followapi"
@@ -255,7 +256,7 @@ func main() {
 			routes := profileRoutes(wd, fd, ad)
 			// the app protocol: «Смотреть сейчас», «Скачать» and the search
 			// as data for the native apps (find/app.go)
-			find.RegisterApp(routes, find.AppDeps{
+			appDeps := find.AppDeps{
 				Deps:        fd,
 				HasSources:  svc.Sources.HasEnabled,
 				HasMetadata: svc.Acq.HasMetadata,
@@ -265,6 +266,18 @@ func main() {
 				PinnedLink:  ad.PinnedLink,
 				Watch:       wd.Watch,
 				WatchError:  watch.WriteError,
+			}
+			find.RegisterApp(routes, appDeps)
+			// what «Смотреть сейчас» can play of a title, asked by the apps
+			// before anyone presses (find/offers.go)
+			find.RegisterOffers(hooks, find.OffersDeps{
+				AppDeps:       appDeps,
+				PinnedRelease: ad.PinnedRelease,
+				InLibrary:     inLibrary(coreadapt.Library{C: core}),
+				Facts:         svc.Acq.TitleFacts,
+				Ready:         svc.Acq.Ready,
+				Idle:          svc.Sources.Idle,
+				Run:           ctx,
 			})
 			profileAPI.set(routes)
 			mediaRoutes.set(watch.Media(wd))
@@ -297,6 +310,21 @@ func main() {
 		}
 	case <-deadline:
 		log.Printf("%s: stop: the engine did not close in time", env.ID)
+	}
+}
+
+// inLibrary says the library has the film, or the series' episode.
+func inLibrary(lib coreadapt.Library) func(ctx context.Context, kind string, tmdbID, season, episode int) (bool, error) {
+	return func(ctx context.Context, kind string, tmdbID, season, episode int) (bool, error) {
+		if kind == acquire.KindMovie {
+			_, err := lib.ItemByTMDB(ctx, kind, int64(tmdbID))
+			if errors.Is(err, library.ErrNotFound) {
+				return false, nil
+			}
+			return err == nil, err
+		}
+		have, err := lib.HaveEpisodes(ctx, int64(tmdbID))
+		return have[[2]int{season, episode}], err
 	}
 }
 

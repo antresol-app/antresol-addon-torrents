@@ -119,6 +119,12 @@ func (s *Store) Own(ctx context.Context, kind string, tmdbID int, uid string, se
 	return s.get(ctx, kind, tmdbID, uid, season, episode)
 }
 
+// Latest is the release last chosen for the title, whatever episodes it
+// holds: the profile's own (uid), or with uid "" the household's default.
+func (s *Store) Latest(ctx context.Context, kind string, tmdbID int, uid string) (Choice, bool, error) {
+	return s.read(ctx, kind, tmdbID, uid)
+}
+
 // Default is the household's default release of the title when it holds
 // what is asked.
 func (s *Store) Default(ctx context.Context, kind string, tmdbID int, season, episode int) (Choice, bool, error) {
@@ -126,6 +132,14 @@ func (s *Store) Default(ctx context.Context, kind string, tmdbID int, season, ep
 }
 
 func (s *Store) get(ctx context.Context, kind string, tmdbID int, uid string, season, episode int) (Choice, bool, error) {
+	c, ok, err := s.read(ctx, kind, tmdbID, uid)
+	if err != nil || !ok || !c.Covers(kind, season, episode) {
+		return Choice{}, false, err
+	}
+	return c, true, nil
+}
+
+func (s *Store) read(ctx context.Context, kind string, tmdbID int, uid string) (Choice, bool, error) {
 	if s == nil || s.DB == nil || !validKind(kind) || tmdbID <= 0 {
 		return Choice{}, false, nil
 	}
@@ -144,8 +158,5 @@ func (s *Store) get(ctx context.Context, kind string, tmdbID int, uid string, se
 	}
 	c.Own = uid != ""
 	c.At, _ = time.Parse(time.RFC3339, at)
-	if !c.Covers(kind, season, episode) {
-		return Choice{}, false, nil
-	}
 	return c, true, nil
 }

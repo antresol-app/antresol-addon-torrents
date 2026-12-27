@@ -1,3 +1,3 @@
-## Books, audiobooks and music in the apps' search
+## Play picks the release by itself
 
-- The apps' search can ask for one kind (`kind=book,audiobook`, `kind=music`, `kind=video`): «Книги» then lists the books the catalog knows, not only those in the library, as the web's «Найти и добавить» does. Each is a card with the cover, the title, «author · year» and «Добавить»: it asks book or audiobook, then offers the server's pick and the releases, and adds it the way the web's «На сервер» does. A book the library has opens instead. Without `kind` the search answers as before, so the apps that send none see no change.
+- On a title or an episode that is not in the library the apps can start the best release straight away, without the list: the one you watched it from before first, else the best one for the screen and the language. A release started this way is not remembered as your choice. Needs server 0.8.106.

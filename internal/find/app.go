@@ -246,6 +246,11 @@ type appRef struct {
 	A bool `json:"a,omitempty"`
 	// T: a release's name (refTitle), kept with the choice it makes
 	T string `json:"t,omitempty"`
+	// O: an offer's ref (the ways.offers hook). An app starts the best
+	// offer by itself, so it is no choice by hand and keeps none. Without a
+	// link (the offer of a series as a whole) it starts as «quick» does, the
+	// episode the call names.
+	O bool `json:"o,omitempty"`
 }
 
 // refTitle is a release's name as a ref carries it: at most maxRefTitle
@@ -643,7 +648,10 @@ func truncate(s string, n int) string {
 }
 
 // sizeText is a size as people read it: «12,3 ГБ», "12.3 GB".
-func sizeText(r *http.Request, n int64) string {
+func sizeText(r *http.Request, n int64) string { return sizeIn(r.Context(), n) }
+
+// sizeIn is sizeText in the language of ctx.
+func sizeIn(ctx context.Context, n int64) string {
 	units := []string{"Б", "КБ", "МБ", "ГБ", "ТБ"}
 	v, i := float64(n), 0
 	for v >= 1024 && i < len(units)-1 {
@@ -654,10 +662,10 @@ func sizeText(r *http.Request, n int64) string {
 	if v >= 100 || i == 0 {
 		num = strconv.FormatFloat(math.Round(v), 'f', 0, 64)
 	}
-	if i18n.FromContext(r.Context()) == i18n.RU {
+	if i18n.FromContext(ctx) == i18n.RU {
 		num = strings.Replace(num, ".", ",", 1)
 	}
-	return num + " " + tr(r, units[i])
+	return num + " " + i18n.T(ctx, units[i])
 }
 
 // currentLink is the link of the release «Смотреть сейчас» plays for the
@@ -706,7 +714,19 @@ func (h *appHandlers) run(w http.ResponseWriter, r *http.Request) {
 	var link, title string
 	var src int64
 	season, episode, quality := in.Season, in.Episode, ""
-	if ref != nil {
+	offered := ref != nil && ref.O
+	if offered {
+		if in.Way != wayWatch || ref.K != refRelease {
+			httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос")
+			return
+		}
+		if ref.L != "" {
+			season, episode, link, src, title = ref.S, ref.E, ref.L, ref.Src, ref.T
+		}
+		if in.Kind == acquire.KindMovie {
+			season, episode = 0, 0
+		}
+	} else if ref != nil {
 		if ref.K != refRelease && ref.K != refBest {
 			httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос") // a step's row is not a start
 			return
@@ -737,10 +757,10 @@ func (h *appHandlers) run(w http.ResponseWriter, r *http.Request) {
 		h.runKeep(w, r, in, season, quality, link, src)
 		return
 	}
-	h.runWatch(w, r, in, season, episode, link, title, src)
+	h.runWatch(w, r, in, season, episode, link, title, src, offered)
 }
 
-func (h *appHandlers) runWatch(w http.ResponseWriter, r *http.Request, in appCall, season, episode int, link, title string, src int64) {
+func (h *appHandlers) runWatch(w http.ResponseWriter, r *http.Request, in appCall, season, episode int, link, title string, src int64, offered bool) {
 	if h.d.Watch == nil {
 		http.NotFound(w, r)
 		return
@@ -766,8 +786,8 @@ func (h *appHandlers) runWatch(w http.ResponseWriter, r *http.Request, in appCal
 		// that answered first, not after the slowest one
 		actx = indexer.WithSettle(ctx, indexer.SettleGrace, indexer.SettleCap)
 	}
-	res, err := h.acquireAs(actx, u, h.myLanguages(r), acquire.AcquireRequest{TMDBID: in.TMDBID, Kind: in.Kind,
-		Season: season, Episode: episode, Mode: acquire.ModeStream, ReleaseLink: link, ReleaseTitle: title, SourceID: src})
+	res, err := h.acquireFor(actx, u, h.myLanguages(r), acquire.AcquireRequest{TMDBID: in.TMDBID, Kind: in.Kind,
+		Season: season, Episode: episode, Mode: acquire.ModeStream, ReleaseLink: link, ReleaseTitle: title, SourceID: src}, offered)
 	if err != nil {
 		httpx.AcquireErr(w, r, "find", "app watch", err)
 		return
