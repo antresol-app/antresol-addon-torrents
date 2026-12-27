@@ -62,14 +62,14 @@ describe('the title page’s next episode', () => {
       ]),
       { kind: 'torrent', provider: 'Tracker', quality: '1080p' },
     )
-    await userEvent.click(await screen.findByRole('button', { name: 'Смотреть С1 Э2' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Смотреть С1, Э2' }))
     await waitFor(() => expect(where()).toHaveTextContent('/play/input/tor-in'))
     expect(acquires(calls)).toEqual([{ tmdbId: 77, kind: 'series', mode: 'stream', season: 1, episode: 2, releaseLink: 'https://t/ep2', sourceId: 4 }])
   })
 
   it('plays a pinned source from the pin', async () => {
     const calls = await open(guideOf([ep(2, { sources: [pinned] })]))
-    await userEvent.click(await screen.findByRole('button', { name: 'Смотреть С1 Э2' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Смотреть С1, Э2' }))
     await waitFor(() => expect(where()).toHaveTextContent('/play/input/pin-in'))
     expect(posts(calls, `${X}pinned/series/77/play`)).toEqual([{ season: 1, episode: 2 }])
   })
@@ -82,7 +82,7 @@ describe('the title page’s next episode', () => {
     })
     localStorage.setItem('antresol.watchWay.2', WATCH_WAY)
     const calls = await open(guideOf([ep(2, { sources: [online('alpha', 'Voice A'), torrent] })]))
-    await userEvent.click(await screen.findByRole('button', { name: 'Смотреть С1 Э2' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Смотреть С1, Э2' }))
     await waitFor(() => expect(where()).toHaveTextContent('/play/input/tor-in'))
     expect(acquires(calls)).toHaveLength(1)
     expect(played).toEqual([])
@@ -90,7 +90,7 @@ describe('the title page’s next episode', () => {
 
   it('▾ «Другие источники…» opens the addon’s release table when the guide lists its kind', async () => {
     const calls = await open(guideOf([ep(2, { sources: [torrent] })]), null, adult)
-    await screen.findByRole('button', { name: 'Смотреть С1 Э2' })
+    await screen.findByRole('button', { name: 'Смотреть С1, Э2' })
     await userEvent.click(screen.getByRole('button', { name: 'Другие способы просмотра' }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Другие источники…' }))
     const sheet = await screen.findByRole('dialog')
