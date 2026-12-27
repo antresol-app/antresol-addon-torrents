@@ -5,6 +5,7 @@
 import { formatRate, type PlayerInput } from '@antresol/addon-sdk'
 import { tr as t } from '../i18n'
 import { StalledNote } from '../StalledNote'
+import { WaitingInstead } from './instead'
 import type { StreamStatus } from '../types'
 import { useWatchStatus, watchOf } from './status'
 import styles from './WatchNote.module.css'
@@ -28,6 +29,7 @@ export function WatchNote({ input }: { input: PlayerInput }) {
     <span className={styles.note}>
       <span>{bufferingNote(status)}</span>
       {status?.stalled && <StalledNote stalled={status.stalled} className={styles.stalled} />}
+      <WaitingInstead input={input.id} />
     </span>
   )
 }
