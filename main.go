@@ -240,7 +240,7 @@ func main() {
 				SeriesRest: func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error) {
 					return svc.Acq.SeriesRest(ctx, tmdbID, restExtras)
 				}, Choices: &choice.Store{DB: b.DB}, ReleaseEpisodes: svc.Acq.ReleaseEpisodes,
-				ReleaseName: svc.Acq.ReleaseName}
+				ReleaseName: svc.Acq.ReleaseName, Prepared: &find.Prepared{}}
 			files, stats := find.Admin(fd)
 			adminAPI.set(admin.Routes(admin.Deps{
 				Acquire: svc.Acq, Sources: svc.Sources, Settings: svc.Settings, NoSeed: svc.NoSeed,
@@ -278,6 +278,18 @@ func main() {
 				Ready:         svc.Acq.Ready,
 				Idle:          svc.Sources.Idle,
 				Run:           ctx,
+				// the habit's voice, and the next episode made ready
+				Voices: coreadapt.NewVoices(env),
+				Swarm: func(ih string) (torrent.Status, bool) {
+					h, ok := svc.Engine.Get(ih)
+					if !ok {
+						return torrent.Status{}, false
+					}
+					return h.Status(), true
+				},
+				Playing:     playing(inputs, svc.Acq),
+				EpisodeFile: svc.Acq.EpisodeFile,
+				Prefetch:    wd.Prefetch,
 			})
 			profileAPI.set(routes)
 			mediaRoutes.set(watch.Media(wd))
@@ -325,6 +337,23 @@ func inLibrary(lib coreadapt.Library) func(ctx context.Context, kind string, tmd
 		}
 		have, err := lib.HaveEpisodes(ctx, int64(tmdbID))
 		return have[[2]int{season, episode}], err
+	}
+}
+
+// playing says what an input of inputs plays, with its release's name and
+// whether it is only watched.
+func playing(inputs *watch.Inputs, acq *acquire.Service) func(string) (find.Playing, bool) {
+	return func(id string) (find.Playing, bool) {
+		user, ih, idx, title, ok := inputs.ByID(id)
+		if !ok || title == nil {
+			return find.Playing{}, false
+		}
+		st, err := acq.TorrentStatus(ih, -1)
+		if err != nil {
+			return find.Playing{}, false
+		}
+		return find.Playing{UserID: user, IH: ih, File: idx, Kind: title.Kind, TMDBID: int(title.TMDBID), Season: title.Season,
+			Episode: title.Episode, Release: st.Name, Stream: st.Mode == acquire.ModeStream}, true
 	}
 }
 

@@ -51,7 +51,7 @@ func TestManifest(t *testing.T) {
 	// profile that asked); tracking and voiceover, the tracking
 	// hooks (trackinghooks.Names)
 	perms := []string{"library.read", "library.write", "files.holds", "metadata", "images", "users.read", "events", "play", "notify", "requests",
-		"tracking", "voiceover"}
+		"tracking", "voiceover", "progress"}
 	hooks := append([]string{"files.plan", "files.pause", "files.resume", "files.stop", "files.detach", "files.attach", "files.release",
 		"library.pending", "disk.usage", "requests.open", "requests.title", "requests.search"}, trackinghooks.Names...)
 	// «Переезд»'s leftovers for the core's screen, and 0.4.0; the
@@ -63,6 +63,9 @@ func TestManifest(t *testing.T) {
 	hooks = append(hooks, "helpers.status")
 	// what «Смотреть сейчас» can play of a title (find/offers.go)
 	hooks = append(hooks, "ways.offers")
+	// the voice an episode plays in, and the next one made ready
+	// (find/habit.go); permission progress for the voice memory
+	hooks = append(hooks, "play.progress")
 	var topics []struct {
 		Topic    string            `json:"topic"`
 		Title    map[string]string `json:"title"`

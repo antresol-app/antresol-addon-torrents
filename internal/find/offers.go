@@ -34,6 +34,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/choice"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
+	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -78,15 +79,31 @@ type OffersDeps struct {
 	Idle func(ctx context.Context) error
 	// Run ends the searches when the addon stops (nil: never).
 	Run context.Context
+	// Voices is the server's voice-over memory (nil: none is kept or asked).
+	Voices Voices
+	// Swarm is torrent ih as the engine has it (false: it does not). nil:
+	// unknown.
+	Swarm func(ih string) (torrent.Status, bool)
+	// Playing is what the input plays (watch.Inputs). nil: play.progress
+	// does nothing.
+	Playing func(inputID string) (Playing, bool)
+	// EpisodeFile is the video of torrent ih that names the episode, a file
+	// naming no season taken for defaultSeason's
+	// (acquire.Service.EpisodeFile). nil: none.
+	EpisodeFile func(ctx context.Context, ih string, tmdbID, defaultSeason, season, episode int) (int, bool)
+	// Prefetch fetches the start of the file (watch.Deps.Prefetch). nil:
+	// no next episode is made ready.
+	Prefetch func(ctx context.Context, ih string, idx int) error
 	// Wait (default offersWait) and Now (default time.Now): tests.
 	Wait time.Duration
 	Now  func() time.Time
 }
 
-// RegisterOffers answers ways.offers on m.
+// RegisterOffers answers ways.offers and play.progress on m.
 func RegisterOffers(m *addonkit.HookMux, d OffersDeps) {
 	o := newOffers(d)
 	m.Handle("ways.offers", o.hook)
+	m.Handle("play.progress", o.progress)
 }
 
 func newOffers(d OffersDeps) *offers {
@@ -140,6 +157,8 @@ type offers struct {
 	current offerTitle
 	// searched: when a title's sources were last asked
 	searched map[offerTitle]time.Time
+
+	heard heardPlays
 }
 
 func (o *offers) hook(ctx context.Context, u *addonkit.User, in json.RawMessage) (any, error) {
@@ -403,12 +422,37 @@ func (o *offers) search(e *offerEntry) {
 	take(resp)
 }
 
-// build is the answer of what is known: the remembered release first, then
-// the best of each resolution of those found, in the search's order.
+// usable are the releases found that may be offered, without the remembered
+// one, in the search's order.
+func (v offerView) usable(u addonkit.User, remembered *choice.Choice) []indexer.ScoredRelease {
+	var list []indexer.ScoredRelease
+	for _, r := range v.found.releases {
+		switch {
+		case r.Direct || releaseLink(r) == "" || remembered != nil && sameRelease(r, *remembered):
+		case r.Seeders < indexer.StartSources && !v.ready(r):
+		// the server refuses Dolby Vision without a base layer on a
+		// screen that does not show it
+		case indexer.DolbyVisionOnly(r.Title) && v.req.Caps.DVProfiles != nil && !slices.Contains(v.req.Caps.DVProfiles, 5):
+		default:
+			list = append(list, r)
+		}
+	}
+	// «Качество вне дома»: nothing taller while there is one within it
+	if limit := u.MaxHeight; limit > 0 && slices.ContainsFunc(list, func(r indexer.ScoredRelease) bool { return r.Info.Resolution <= limit }) {
+		list = slices.DeleteFunc(list, func(r indexer.ScoredRelease) bool { return r.Info.Resolution > limit })
+	}
+	return list
+}
+
+// build is the answer of what is known: a series' release in the habit's
+// voice, the remembered one, then the best of each resolution of those found,
+// in the search's order.
 func (o *offers) build(ctx context.Context, u addonkit.User, req addonkit.OffersRequest, key offerKey, exact bool, remembered *choice.Choice, found offerEntry) []addonkit.Offer {
 	v := offerView{o: o, ctx: ctx, key: key, exact: exact, req: req, found: found}
 	out := []addonkit.Offer{}
 	filled := map[int]bool{}
+	list := v.usable(u, remembered)
+	var kept *candidate // the remembered release
 	if remembered != nil {
 		rel, ok := indexer.ScoredRelease{}, false
 		for _, r := range found.releases {
@@ -422,27 +466,44 @@ func (o *offers) build(ctx context.Context, u addonkit.User, req addonkit.Offers
 			rel.InfoHash = remembered.InfoHash
 		}
 		if offer, ok := v.offer(rel, remembered.Link, remembered.SourceID); ok {
-			out = append(out, offer)
-			if c := resolutionClass(offer.Height); c != 0 {
-				filled[c] = true
+			kept = &candidate{rel: rel, link: remembered.Link, src: remembered.SourceID, offer: offer}
+		}
+	}
+	// a series' episode: the release in the habit's voice comes first
+	var mine candidate
+	habit := false
+	if exact && key.kind == acquire.KindSeries && o.d.Voices != nil {
+		var cands []candidate
+		if c, ok := v.preparedCandidate(u.UID); ok {
+			cands = append(cands, c)
+		}
+		if kept != nil {
+			cands = append(cands, *kept)
+		}
+		for _, r := range list {
+			c := candidate{rel: r, link: releaseLink(r), src: r.SourceID}
+			var ok bool
+			if c.offer, ok = v.offer(r, c.link, c.src); ok {
+				cands = append(cands, c)
 			}
 		}
+		hctx, stop := context.WithTimeout(ctx, offersVoiceWait)
+		mine, habit = o.inHabit(hctx, u.HistoryUser().ID, key.id, cands)
+		stop()
 	}
-	var list []indexer.ScoredRelease
-	for _, r := range found.releases {
-		switch {
-		case r.Direct || releaseLink(r) == "" || remembered != nil && sameRelease(r, *remembered):
-		case r.Seeders < indexer.StartSources && !v.ready(r):
-		// the server refuses Dolby Vision without a base layer on a
-		// screen that does not show it
-		case indexer.DolbyVisionOnly(r.Title) && req.Caps.DVProfiles != nil && !slices.Contains(req.Caps.DVProfiles, 5):
-		default:
-			list = append(list, r)
+	same := func(r indexer.ScoredRelease, link string) bool {
+		h := infoHash(r)
+		return habit && (link == mine.link || h != "" && h == infoHash(mine.rel))
+	}
+	if habit {
+		out = append(out, mine.offer)
+		list = slices.DeleteFunc(list, func(r indexer.ScoredRelease) bool { return same(r, releaseLink(r)) })
+	}
+	if kept != nil && !same(kept.rel, kept.link) {
+		out = append(out, kept.offer)
+		if c := resolutionClass(kept.offer.Height); c != 0 {
+			filled[c] = true
 		}
-	}
-	// «Качество вне дома»: nothing taller while there is one within it
-	if limit := u.MaxHeight; limit > 0 && slices.ContainsFunc(list, func(r indexer.ScoredRelease) bool { return r.Info.Resolution <= limit }) {
-		list = slices.DeleteFunc(list, func(r indexer.ScoredRelease) bool { return r.Info.Resolution > limit })
 	}
 	best := map[int]int{} // class -> the first of it in list
 	for i, r := range list {
@@ -583,6 +644,7 @@ func (v offerView) offer(r indexer.ScoredRelease, link string, src int64) (addon
 			offer.Note = i18n.T(v.ctx, "весь сезон") + " · " + sizeIn(v.ctx, r.Size)
 		}
 	}
+	offer.Live = offer.Start == addonkit.OfferPrepare && v.o.live(r, offer)
 	return offer, true
 }
 

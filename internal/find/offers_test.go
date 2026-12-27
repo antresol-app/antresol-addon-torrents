@@ -110,7 +110,7 @@ func newOffEnv(t *testing.T) *offEnv {
 	e := &offEnv{acq: &offAcq{fakeAcq: &fakeAcq{}}, choices: &choice.Store{DB: d}, idle: idle, ready: map[string]bool{},
 		now: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)}
 	app := AppDeps{
-		Deps: Deps{Acquire: e.acq, Choices: e.choices, Added: func() { e.added++ },
+		Deps: Deps{Acquire: e.acq, Choices: e.choices, Added: func() { e.added++ }, Prepared: &Prepared{now: e.clock},
 			ReleaseEpisodes: func(context.Context, int, int, string) [][2]int { return [][2]int{{1, 1}, {1, 2}} }},
 		HasSources: func(context.Context) (bool, error) { return true, nil },
 		Watch: func(_ context.Context, _ addonkit.User, ih string, idx int) (string, error) {
@@ -142,6 +142,7 @@ func newOffEnv(t *testing.T) *offEnv {
 	m := &addonkit.HookMux{}
 	e.o = newOffers(deps)
 	m.Handle("ways.offers", e.o.hook)
+	m.Handle("play.progress", e.o.progress)
 	e.h = m
 	mux := http.NewServeMux()
 	RegisterApp(mux, app)

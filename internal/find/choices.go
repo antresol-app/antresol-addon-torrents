@@ -54,7 +54,8 @@ func (h *handlers) applyChoice(ctx context.Context, u addonkit.User, req acquire
 }
 
 // watchChoice is the release u watches the title from without choosing:
-// u's own choice, else the household's default (each only when it holds
+// u's own choice, else the one made ready for this episode, else the
+// household's default (each only when it holds
 // the episode). A default that is Dolby Vision only (profile 5) is left
 // out: another adult may have chosen it on a screen that shows Dolby
 // Vision, and the core refuses it on one that does not, where the
@@ -66,6 +67,9 @@ func (h *handlers) watchChoice(ctx context.Context, u addonkit.User, kind string
 	}
 	if c, ok, err := h.Choices.Own(ctx, kind, tmdbID, u.UID, season, episode); err != nil || ok {
 		return c, ok, err
+	}
+	if r, ok := h.Prepared.release(preparedKey{u.UID, tmdbID, season, episode}); ok {
+		return choice.Choice{Link: releaseLink(r), SourceID: r.SourceID, InfoHash: r.InfoHash, ReleaseTitle: r.Title}, true, nil
 	}
 	return h.houseDefault(ctx, kind, tmdbID, season, episode)
 }

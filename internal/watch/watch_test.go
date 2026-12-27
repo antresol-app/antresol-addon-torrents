@@ -528,3 +528,65 @@ func (in *Inputs) size() int {
 	defer in.mu.Unlock()
 	return len(in.byID)
 }
+
+// A registered input says what it plays; the next episode's start is fetched
+// with its end, and nothing is registered for it.
+func TestByIDAndPrefetch(t *testing.T) {
+	e := newEnv(t)
+	id := e.watch(t, masha)
+	user, hash, idx, title, ok := e.in.ByID(id)
+	if !ok || user != 5 || hash != ih || idx != 0 || title == nil || title.Episode != 1 {
+		t.Fatal(user, hash, idx, title, ok)
+	}
+	if _, _, _, _, ok := e.in.ByID("other"); ok {
+		t.Fatal("another input")
+	}
+
+	head, tail := prefetchHead, prefetchTail
+	t.Cleanup(func() { prefetchHead, prefetchTail = head, tail })
+	prefetchHead, prefetchTail = 10, 5
+	read := &countingAcq{fakeAcq: e.acq}
+	d := Deps{Acquire: read, Inputs: e.in}
+	if err := d.Prefetch(context.Background(), ih, 3); err != nil || read.n != 15 || read.from != 98 {
+		t.Fatalf("fetched %d bytes, the end from %d: %v", read.n, read.from, err)
+	}
+	if err := d.Prefetch(context.Background(), ih, 9); err == nil {
+		t.Fatal("no such file")
+	}
+	if posted, _ := e.core.snapshot(); len(posted) != 1 {
+		t.Fatalf("%d registrations", len(posted))
+	}
+}
+
+// countingAcq counts what is read and where the last seek went.
+type countingAcq struct {
+	*fakeAcq
+	n, from int64
+}
+
+type countingReader struct {
+	io.ReadSeekCloser
+	a *countingAcq
+}
+
+func (r countingReader) Read(p []byte) (int, error) {
+	n, err := r.ReadSeekCloser.Read(p)
+	r.a.n += int64(n)
+	return n, err
+}
+
+func (r countingReader) Seek(off int64, whence int) (int64, error) {
+	r.a.from = off
+	return r.ReadSeekCloser.Seek(off, whence)
+}
+
+func (a *countingAcq) OpenStream(ctx context.Context, h string, idx int) (torrent.FileInfo, func(context.Context) (io.ReadSeekCloser, error), func(), error) {
+	fi, open, release, err := a.fakeAcq.OpenStream(ctx, h, idx)
+	if err != nil {
+		return fi, nil, nil, err
+	}
+	return fi, func(ctx context.Context) (io.ReadSeekCloser, error) {
+		rd, err := open(ctx)
+		return countingReader{rd, a}, err
+	}, release, nil
+}

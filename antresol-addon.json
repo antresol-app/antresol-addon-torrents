@@ -39,7 +39,8 @@
     "notify",
     "requests",
     "tracking",
-    "voiceover"
+    "voiceover",
+    "progress"
   ],
   "hooks": [
     "files.plan",
@@ -62,7 +63,8 @@
     "migrate.leftovers",
     "channels.fetch",
     "helpers.status",
-    "ways.offers"
+    "ways.offers",
+    "play.progress"
   ],
   "notify": [
     {

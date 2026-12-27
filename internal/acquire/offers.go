@@ -1,6 +1,12 @@
 package acquire
 
-import "context"
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/antresol-app/antresol-addon-torrents/internal/organize"
+)
 
 // What the ways.offers hook reads of a title and of what the server has.
 // Neither changes anything.
@@ -30,4 +36,17 @@ func (s *Service) Ready(ih string, season, episode int) bool {
 		}
 	}
 	return false
+}
+
+// EpisodeFile is the video of torrent ih that names episode {season, episode}
+// (a file naming no season is defaultSeason's); unlike PickFile, never a
+// torrent's only video that says nothing.
+func (s *Service) EpisodeFile(ctx context.Context, ih string, tmdbID, defaultSeason, season, episode int) (int, bool) {
+	m := s.animeMap(ctx, KindSeries, tmdbID)
+	for _, f := range s.StreamFiles(strings.ToLower(ih)) {
+		if f.Selected && organize.IsVideo(f.Path) && slices.Contains(fileEpisodes(f.Path, max(defaultSeason, 1), m), [2]int{season, episode}) {
+			return f.Index, true
+		}
+	}
+	return 0, false
 }

@@ -60,6 +60,8 @@ func (s Service) Releases(ctx context.Context, req acquire.ReleaseRequest, progr
 // Deps are what the routes need.
 type Deps struct {
 	Acquire Acquire
+	// Prepared are the next episodes made ready (nil: none are).
+	Prepared *Prepared
 	// Languages is the profile's «Языки» (coreadapt.Profiles): the
 	// subtitles a release lists are cut to them. nil or empty: the
 	// profile's interface language alone.

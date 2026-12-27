@@ -220,8 +220,21 @@ type Inputs struct {
 var errRemoved = errors.New("watch: the download was removed")
 
 type entry struct {
-	id string
-	at time.Time
+	id    string
+	at    time.Time
+	title *addonkit.InputTitle
+}
+
+// ByID is what the input id, registered here, plays (title nil: not known).
+func (in *Inputs) ByID(id string) (userID int64, ih string, idx int, title *addonkit.InputTitle, ok bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	for k, e := range in.byID {
+		if e.id == id {
+			return k.user, k.ih, k.idx, e.title, true
+		}
+	}
+	return 0, "", 0, nil, false
 }
 
 func (in *Inputs) clock() time.Time {
@@ -268,7 +281,7 @@ func (in *Inputs) Register(ctx context.Context, k key, req addonkit.InputRequest
 		}
 	}
 	old := in.byID[k].id
-	in.byID[k] = entry{c.ID, now}
+	in.byID[k] = entry{c.ID, now, req.Title}
 	in.mu.Unlock()
 	if old != "" && old != c.ID {
 		in.dropLater("watch: drop the replaced input", old)
@@ -309,4 +322,33 @@ func (in *Inputs) Drop(ih string) {
 	if len(ids) > 0 {
 		in.dropLater("watch: drop the input of a removed download", ids...)
 	}
+}
+
+// prefetchHead and prefetchTail are what of a file is fetched ahead of its
+// play: its start, and the end a player reads its index from.
+var prefetchHead, prefetchTail = int64(32 << 20), int64(4 << 20)
+
+// Prefetch fetches the start (and the end) of file idx of torrent ih, so
+// that playing it starts without a wait. Nothing is registered or saved.
+func (d Deps) Prefetch(ctx context.Context, ih string, idx int) error {
+	fi, open, release, err := d.Acquire.OpenStream(ctx, ih, idx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	rd, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	defer rd.Close()
+	if _, err := io.CopyN(io.Discard, rd, min(prefetchHead, fi.Size)); err != nil {
+		return err
+	}
+	if tail := fi.Size - prefetchTail; tail > prefetchHead {
+		if _, err := rd.Seek(tail, io.SeekStart); err != nil {
+			return err
+		}
+		_, err = io.Copy(io.Discard, rd)
+	}
+	return err
 }

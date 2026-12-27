@@ -50,6 +50,12 @@ var replays = struct {
 // replay is a client of the core's recorded answers.
 func replay(t *testing.T) *addonkit.Client {
 	t.Helper()
+	return addonkit.NewClient(addonkit.Env{CoreURL: replayURL(t), Token: "tok"})
+}
+
+// replayURL is the address that answers with them.
+func replayURL(t *testing.T) string {
+	t.Helper()
 	dir := goldenSrc()
 	srv := addonkittest.ReplayGolden(t, dir)
 	var routes []replayRoute
@@ -69,7 +75,7 @@ func replay(t *testing.T) *addonkit.Client {
 		delete(replays.hosts, host)
 		replays.Unlock()
 	})
-	return addonkit.NewClient(addonkit.Env{CoreURL: srv.URL, Token: "tok"})
+	return srv.URL
 }
 
 // recording notes the pairs of a request to a replay server, then sends it.
