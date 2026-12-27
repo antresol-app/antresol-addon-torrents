@@ -85,9 +85,36 @@ const MaxTracks = 16
 // in their subfolders (two levels) named after it, with its episode code,
 // or — when the folder holds one video — any whose name has no other
 // episode code (not mp3/flac). An unreadable folder gives nil.
-func Find(video string) []Track {
+func Find(video string) []Track { return find(video, os.ReadDir) }
+
+// Lister is Find for the many videos of one computation (a season's
+// episodes): a folder is read once, not once per video in it. It is for
+// one goroutine; the zero value is ready.
+type Lister struct{ read map[string]listed }
+
+type listed struct {
+	es  []os.DirEntry
+	err error
+}
+
+// Find is the function of that name, reading every folder once.
+func (l *Lister) Find(video string) []Track {
+	return find(video, func(dir string) ([]os.DirEntry, error) {
+		if r, ok := l.read[dir]; ok {
+			return r.es, r.err
+		}
+		if l.read == nil {
+			l.read = map[string]listed{}
+		}
+		es, err := os.ReadDir(dir)
+		l.read[dir] = listed{es, err}
+		return es, err
+	})
+}
+
+func find(video string, readDir func(string) ([]os.DirEntry, error)) []Track {
 	dir := filepath.Dir(video)
-	es, err := os.ReadDir(dir)
+	es, err := readDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -96,7 +123,7 @@ func Find(video string) []Track {
 		if !e.IsDir() {
 			paths = append(paths, e.Name())
 		} else if IsSoundFolder(e.Name()) {
-			paths = listBelow(paths, filepath.Join(dir, e.Name()), e.Name(), 1)
+			paths = listBelow(paths, filepath.Join(dir, e.Name()), e.Name(), 1, readDir)
 		}
 	}
 	out := FindIn(filepath.Base(video), paths)
@@ -108,8 +135,8 @@ func Find(video string) []Track {
 
 // listBelow appends the files of dir (rel: its slash path) and, down to
 // depth 2, of its subfolders.
-func listBelow(paths []string, dir, rel string, depth int) []string {
-	es, err := os.ReadDir(dir)
+func listBelow(paths []string, dir, rel string, depth int, readDir func(string) ([]os.DirEntry, error)) []string {
+	es, err := readDir(dir)
 	if err != nil {
 		return paths
 	}
@@ -118,7 +145,7 @@ func listBelow(paths []string, dir, rel string, depth int) []string {
 		case !e.IsDir():
 			paths = append(paths, rel+"/"+e.Name())
 		case depth < 2:
-			paths = listBelow(paths, filepath.Join(dir, e.Name()), rel+"/"+e.Name(), depth+1)
+			paths = listBelow(paths, filepath.Join(dir, e.Name()), rel+"/"+e.Name(), depth+1, readDir)
 		}
 	}
 	return paths

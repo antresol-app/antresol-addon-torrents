@@ -42,12 +42,37 @@ type VideoStream struct {
 	HDRLightLevel *bool `json:",omitempty"`
 	// DolbyVision: the stream carries a Dolby Vision configuration record.
 	DolbyVision bool `json:",omitempty"`
+	// DVProfile and DVCompat are that record's dv_profile and
+	// dv_bl_signal_compatibility_id (0: none, or a probe-cache row made
+	// before they were recorded; see DVNoCompatibleBase).
+	DVProfile int `json:",omitempty"`
+	DVCompat  int `json:",omitempty"`
 	// FieldOrder is ffprobe's field_order ("progressive", "tt", "bb", "tb",
 	// "bt", "unknown"); "" in probe-cache rows made before it was recorded.
 	FieldOrder string `json:",omitempty"`
 	// FrameRate is the average frames a second (ffprobe's avg_frame_rate);
 	// 0 when unknown and in probe-cache rows made before it was recorded.
 	FrameRate float64 `json:",omitempty"`
+	// Rate is the frame rate as ffprobe gives it, exact (24000/1001): the
+	// average (avg_frame_rate), or r_frame_rate when that is unknown; zero
+	// when neither is known and in probe-cache rows made before it was
+	// recorded.
+	Rate Rational `json:",omitzero"`
+}
+
+// Rational is Num/Den, both positive when it is known.
+type Rational struct{ Num, Den int64 }
+
+// parseRational reads ffprobe's "num/den"; the zero Rational for one that is
+// not two positive numbers.
+func parseRational(s string) Rational {
+	num, den, ok := strings.Cut(s, "/")
+	n, err := strconv.ParseInt(num, 10, 32)
+	d, derr := strconv.ParseInt(den, 10, 32)
+	if !ok || err != nil || derr != nil || n <= 0 || d <= 0 {
+		return Rational{}
+	}
+	return Rational{n, d}
 }
 
 // Interlaced: the picture is stored as fields (top or bottom first). An
@@ -71,6 +96,39 @@ func (v *VideoStream) NoHDRMastering() bool {
 // (an older probe-cache row): ProbeHDRMeta fills it in.
 func (v *VideoStream) NeedsHDRMeta() bool {
 	return v.HDRTransfer() == "smpte2084" && v.HDRMastering == nil
+}
+
+// DVNoCompatibleBase: a Dolby Vision picture without a base layer another
+// decoder shows right (profile 5, IPTPQc2; 10.0): a player without Dolby
+// Vision and a transcode that does not apply the RPU both show it tinted
+// green and purple. A record's compatibility id says it (0: none); a
+// probe-cache row made before the id was recorded counts as one when
+// profile 5 is named or the picture signals no HDR transfer of its own
+// (profile 8.1 and 8.4 carry PQ or HLG; 5 says nothing).
+func (v *VideoStream) DVNoCompatibleBase() bool {
+	switch {
+	case v == nil || !v.DolbyVision:
+		return false
+	case v.DVProfile == 5:
+		return true
+	case v.DVProfile > 0:
+		return v.DVCompat == 0
+	}
+	return !v.HDR && (v.ColorTransfer == "" || v.ColorTransfer == "unknown" || v.ColorTransfer == "unspecified")
+}
+
+// DVSampleEntry: the file's sample entry is a Dolby Vision one (MP4 dvh1,
+// dvhe, dav1, dva1, dvav): a player without Dolby Vision may refuse the
+// track even when its base layer is HEVC, AV1 or H.264 it decodes.
+func (v *VideoStream) DVSampleEntry() bool {
+	if v == nil {
+		return false
+	}
+	switch v.CodecTag {
+	case "dvh1", "dvhe", "dav1", "dva1", "dvav":
+		return true
+	}
+	return false
 }
 
 // HDRMeta is the HDR10 metadata ProbeHDRMeta found.
@@ -104,6 +162,20 @@ type AudioStream struct {
 	SampleRate int   `json:",omitempty"` // Hz, 0 when unknown
 	BitDepth   int   // bits per sample of lossless audio, 0 when unknown
 	BitRate    int64 // bit/s; the container's for an audio-only file without one
+	// StatBytes and StatBitRate are the stream's size and average bit rate
+	// as a Matroska muxer's statistics tags give them (NUMBER_OF_BYTES,
+	// BPS): ffprobe gives no bit rate of a lossless track in Matroska. 0:
+	// no such tag (a probe-cache row made before they were recorded, too).
+	StatBytes   int64 `json:",omitempty"`
+	StatBitRate int64 `json:",omitempty"`
+	// Stated: Lang was stated by an admin or detected (internal/audiolang),
+	// and is not the file's own tag, which FileLang keeps. Only in a stored
+	// probe.
+	Stated   bool   `json:",omitempty"`
+	FileLang string `json:",omitempty"`
+	// Detected: the stated Lang is the language model's guess, not an
+	// admin's word. Nothing irreversible goes by it (the optimizer).
+	Detected bool `json:",omitempty"`
 }
 
 type SubStream struct {
@@ -149,6 +221,7 @@ type ffprobeOut struct {
 		ColorTransfer string            `json:"color_transfer"`
 		FieldOrder    string            `json:"field_order"`
 		AvgFrameRate  string            `json:"avg_frame_rate"`
+		RFrameRate    string            `json:"r_frame_rate"`
 		BitRate       string            `json:"bit_rate"`
 		PixFmt        string            `json:"pix_fmt"`
 		RawBits       string            `json:"bits_per_raw_sample"`
@@ -163,6 +236,10 @@ type ffprobeOut struct {
 
 type ffprobeSideData struct {
 	Type string `json:"side_data_type"`
+	// a Dolby Vision configuration record's profile and base-layer
+	// compatibility id
+	DVProfile int `json:"dv_profile"`
+	DVCompat  int `json:"dv_bl_signal_compatibility_id"`
 }
 
 // The side data names of HDR10 metadata (stream and frame side_data_list).
@@ -384,9 +461,13 @@ func parseProbe(js []byte, path string) (ProbeResult, error) {
 				BitRate: br, PixFmt: s.PixFmt, BitDepth: bitDepth(s.RawBits, s.PixFmt), CodecTag: s.CodecTag,
 				ColorTransfer: s.ColorTransfer, FieldOrder: s.FieldOrder, FrameRate: frameRate(s.AvgFrameRate),
 			}
+			if r.Video.Rate = parseRational(s.AvgFrameRate); r.Video.Rate.Num == 0 {
+				r.Video.Rate = parseRational(s.RFrameRate)
+			}
 			for _, d := range s.SideData {
 				if d.Type == sideDolbyVision {
 					r.Video.DolbyVision = true
+					r.Video.DVProfile, r.Video.DVCompat = d.DVProfile, d.DVCompat
 				}
 			}
 			// the container's HDR10 metadata settles it; else the first
@@ -399,6 +480,7 @@ func parseProbe(js []byte, path string) (ProbeResult, error) {
 				Title: title, Profile: s.Profile, Channels: s.Channels, Default: s.Disposition["default"] == 1}
 			a.SampleRate, _ = strconv.Atoi(s.SampleRate)
 			a.BitRate, _ = strconv.ParseInt(s.BitRate, 10, 64)
+			a.StatBytes, a.StatBitRate = statTag(s.Tags, "NUMBER_OF_BYTES"), statTag(s.Tags, "BPS")
 			if n, err := strconv.Atoi(s.RawBits); err == nil && n > 0 {
 				a.BitDepth = n
 			} else if s.BitsPerSample > 0 {
@@ -418,6 +500,19 @@ func parseProbe(js []byte, path string) (ProbeResult, error) {
 		r.Audio[0].BitRate, _ = strconv.ParseInt(o.Format.BitRate, 10, 64)
 	}
 	return r, nil
+}
+
+// statTag is the value of a Matroska statistics tag of a stream: name, or
+// name-<lang> as mkvmerge writes it (BPS-eng); 0 when there is none.
+func statTag(tags map[string]string, name string) int64 {
+	for k, v := range tags {
+		if k == name || strings.HasPrefix(k, name+"-") {
+			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 // containerName normalizes ffprobe's format_name ("matroska,webm",
@@ -467,4 +562,13 @@ func bitDepth(raw, pixFmt string) int {
 		return 10
 	}
 	return 8
+}
+
+// OwnLang is the stream as the file itself has it: a stated or detected
+// language taken off again.
+func (a AudioStream) OwnLang() AudioStream {
+	if a.Stated {
+		a.Lang, a.FileLang, a.Stated, a.Detected = a.FileLang, "", false, false
+	}
+	return a
 }

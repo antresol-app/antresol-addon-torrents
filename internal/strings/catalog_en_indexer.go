@@ -160,5 +160,18 @@ func init() {
 		"прямая загрузка":                          "direct download",
 		"не тот формат":                            "wrong format",
 		"формат не указан":                         "format not named",
+		// a release's language in its reason line
+		"на русском":       "in Russian",
+		"на английском":    "in English",
+		"на украинском":    "in Ukrainian",
+		"на немецком":      "in German",
+		"на французском":   "in French",
+		"на испанском":     "in Spanish",
+		"на итальянском":   "in Italian",
+		"на португальском": "in Portuguese",
+		"на польском":      "in Polish",
+		"на японском":      "in Japanese",
+		"на китайском":     "in Chinese",
+		"на корейском":     "in Korean",
 	})
 }

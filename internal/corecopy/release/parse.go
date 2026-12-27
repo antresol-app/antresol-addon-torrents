@@ -2,6 +2,9 @@
 
 // Package release разбирает имена релизов (русские и scene)
 // в структуру Info. Парсер основан на regexp и не паникует ни на каких входных данных.
+//
+// Addons copy this package, library/filetypes.go and subtitles/sidecar.go into
+// their own trees: a function the server itself does not call is not dead here.
 package release
 
 import (

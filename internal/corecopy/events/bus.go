@@ -18,6 +18,9 @@ const (
 	AddonsChanged   = "addons.changed"   // data: an addon's status changed ({id, status}): the app loads its addons' web parts again; never to kids
 	SendtoOffered   = "sendto.offered"   // data: Sendto: a place was sent to the TV («Продолжить на TV»); only that TV's sessions
 	SendtoCleared   = "sendto.cleared"   // data: Sendto: the TV's offer was accepted, declined or replaced; only that TV's sessions
+	TogetherInvited = "together.invited" // data: Together: a profile was asked to watch together; only the profiles in UserIDs
+	TogetherChanged = "together.changed" // data: Together: who is in a session or in what status changed; only the profiles in UserIDs
+	TogetherEnded   = "together.ended"   // data: Together: a session ended; only the profiles in UserIDs
 )
 
 // Sendto is the data of SendtoOffered and SendtoCleared: the TV
@@ -25,6 +28,33 @@ const (
 type Sendto struct {
 	DeviceKey string `json:"deviceKey"`
 	ID        int64  `json:"id"`
+}
+
+// TogetherPerson is a profile as the together events name it.
+type TogetherPerson struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar"`
+	Photo  string `json:"photo,omitempty"`
+}
+
+// TogetherItem is the title of a together session: Title is the one the
+// inviter's apps show (an episode's is "series · episode"), Poster an
+// /api/images/ address.
+type TogetherItem struct {
+	ID     int64  `json:"id"`
+	Title  string `json:"title"`
+	Poster string `json:"poster"`
+}
+
+// Together is the data of TogetherInvited, TogetherChanged and
+// TogetherEnded. UserIDs are the profiles the event is for (nobody else
+// gets it); From and Item come with TogetherInvited only.
+type Together struct {
+	SessionID int64           `json:"sessionId"`
+	From      *TogetherPerson `json:"from,omitempty"`
+	Item      *TogetherItem   `json:"item,omitempty"`
+	UserIDs   []int64         `json:"userIds"`
 }
 
 // Event is one message. Data is marshalled to JSON by the SSE handler.

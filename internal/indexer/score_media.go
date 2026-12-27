@@ -260,13 +260,36 @@ func ScoreMedia(r Result, kind string, want Wanted, p Prefs) (int, []string) {
 			lang = want.DefaultLang
 		}
 		// the viewer's languages for this kind, best first
-		if bonus := langpkg.Bonus(langpkg.Rank(p.MediaLangs(kind), lang)); bonus > 0 {
+		if bonus := langBonus(langpkg.Rank(p.MediaLangs(kind), lang)); bonus > 0 {
 			score += bonus
-			reasons = append(reasons, langpkg.In(lang))
+			reasons = append(reasons, langPhrases[lang])
 		}
 	}
 	if r.Seeders < max(p.MinSources, 0) {
 		return exclude("нет раздающих")
 	}
 	return seedersScore(r, score, reasons)
+}
+
+// langBonus is the score of a release in the language at rank i of the
+// preferred list (first 10, second 6, third 3, later 1); -1: not preferred.
+func langBonus(rank int) int {
+	switch {
+	case rank < 0:
+		return 0
+	case rank == 0:
+		return 10
+	case rank == 1:
+		return 6
+	case rank == 2:
+		return 3
+	}
+	return 1
+}
+
+// langPhrases are the languages in a release's reason line (catalog keys).
+var langPhrases = map[string]string{
+	"ru": "на русском", "en": "на английском", "uk": "на украинском", "de": "на немецком",
+	"fr": "на французском", "es": "на испанском", "it": "на итальянском", "pt": "на португальском",
+	"pl": "на польском", "ja": "на японском", "zh": "на китайском", "ko": "на корейском",
 }
