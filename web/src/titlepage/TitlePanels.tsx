@@ -20,6 +20,7 @@ import { useTitleProgress } from '../shared/useTitleProgress'
 import { StalledNote } from '../StalledNote'
 import type { FollowResolution } from '../types'
 import { ALL, DownloadSheet, onDownloadStarted } from './DownloadSheet'
+import { StartOffer, type WayOffer } from './StartOffer'
 import { WatchSheet } from './WatchSheet'
 import styles from './TitlePanels.module.css'
 
@@ -290,10 +291,16 @@ export const downloadable = (it: ItemDetail) => isTitle(it) && it.actions.toServ
 
 const kindOf = (it: ItemDetail): TitleKind => (it.kind === 'series' ? 'series' : 'movie')
 
-/** The watch way's run: the sheet that streams the title (a movie at once, a series' chosen episode). */
-export const watchFromTitle = (it: ItemDetail, close: () => void) => (
-  <WatchSheet kind={kindOf(it)} tmdbId={it.tmdbId ?? 0} title={it.title} poster={it.poster} year={it.year} onClose={close} />
-)
+/**
+ * The watch way's run: an offer the app hands over is started as it is; else
+ * the sheet that streams the title (a movie at once, a series' chosen episode).
+ */
+export const watchFromTitle = (it: ItemDetail, close: () => void, offer?: WayOffer) =>
+  offer ? (
+    <StartOffer item={it} offer={offer} onDone={close} />
+  ) : (
+    <WatchSheet kind={kindOf(it)} tmdbId={it.tmdbId ?? 0} title={it.title} poster={it.poster} year={it.year} onClose={close} />
+  )
 
 /** «Скачать»'s run: the quality and release sheet. */
 export const openDownload = (it: ItemDetail, close: () => void) => (

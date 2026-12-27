@@ -44,6 +44,12 @@ const downloadsBadge = {
   admin: true,
 }
 
+// «Смотреть сейчас» among the core's «Смотреть ▾» ways. `offerWay`: the way of
+// x/app whose offers (ways.offers) it starts (core 0.8.107; an older app
+// ignores it and never hands an offer; a constant, so that an older SDK's
+// types take it)
+const watchWay = { label: k('watch.now'), icon: 'play' as const, watchWay: true as const, offerWay: 'watch', visible: watchableOffLibrary, run: watchFromTitle }
+
 registerAddon(ID, {
   routes: [
     { path: 'downloads', admin: true, title: k('common.downloads'), element: () => <Downloads /> },
@@ -89,7 +95,7 @@ registerAddon(ID, {
   // a title off the library: «Смотреть сейчас» among the core's «Смотреть ▾»
   // ways and the round «Скачать»; each run returns its sheet
   itemActions: [
-    { label: k('watch.now'), icon: 'play', watchWay: true, visible: watchableOffLibrary, run: watchFromTitle },
+    watchWay,
     { label: k('download.title'), icon: 'download', visible: downloadable, run: openDownload },
     // a library film or series: the voice-over search of the sources
     { label: k('vo.find'), icon: 'speaker', visible: libraryVideo, run: openVoiceOverSheet },

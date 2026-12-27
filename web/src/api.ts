@@ -172,6 +172,9 @@ export async function streamReleases(rq: ReleasesQuery, onProgress: (p: ReleaseP
 
 /** «Смотреть сейчас» / «На сервер»: the server picks the release unless the request names one. */
 export const acquire = (req: AcquireRequest, signal?: AbortSignal) => api.post<AcquireResult>('acquire', req, signal)
+/** Starts an offer of ways.offers by its ref: the input to play, or `pick` when the call needs a choice (nothing started). */
+export const runOffer = (call: { way: string; kind: string; tmdbId: number; season?: number; episode?: number; ref: string }, signal?: AbortSignal) =>
+  api.post<{ input?: string; pick?: boolean }>('app/run', call, signal)
 /** The seasons of an anime as its releases count them, when the library's episode list counts them otherwise ([] for any other title). */
 export const getAnimeSeasons = async (tmdbId: number, signal?: AbortSignal): Promise<AnimeSeason[]> =>
   (await api.get<{ seasons: AnimeSeason[] }>(`series/${tmdbId}/anime-seasons`, signal)).seasons ?? []
