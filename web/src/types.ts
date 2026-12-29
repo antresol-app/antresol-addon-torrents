@@ -435,7 +435,6 @@ export interface AcquireRequest {
 export interface AcquireResult {
   infoHash: string
   fileIndex: number
-  streamUrl: string
   status: string
   /** Picked songs added to the release's download in «Загрузки» (or the album was downloading already). */
   existing?: boolean

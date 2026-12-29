@@ -42,7 +42,7 @@ function addon(url: string, method: string, body: unknown): Response | undefined
   }
   if (url.endsWith(`${X}acquire`) && method === 'POST') {
     if ((body as { mode: string }).mode === 'download') progress = { status: 'active', done: 50, size: 100 }
-    return json({ infoHash: IH, fileIndex: 0, streamUrl: '', status: 'downloading' })
+    return json({ infoHash: IH, fileIndex: 0, status: 'downloading' })
   }
   if (url.includes(`${X}watch/${IH}/`)) return json({ inputId: 'tor-in' })
   if (/\/x\/pinned\/(movie|series)\/\d+$/.test(url) && method === 'GET') return json({ pin })
@@ -149,7 +149,7 @@ describe('«Смотреть сейчас» in the core’s «Смотреть �
     const sent = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith(`${X}acquire`))
     expect((sent?.[1] as RequestInit | undefined)?.signal?.aborted).toBe(true)
     // the server answers late: nothing follows it
-    answer(json({ infoHash: IH, fileIndex: 0, streamUrl: '', status: 'downloading' }))
+    answer(json({ infoHash: IH, fileIndex: 0, status: 'downloading' }))
     await new Promise((r) => setTimeout(r, 50))
     expect(calls.some((c) => c.url.includes(`${X}watch/`))).toBe(false)
     expect(where()).toHaveTextContent('/title/movie/42')

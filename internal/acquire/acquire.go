@@ -441,11 +441,10 @@ type AcquireRequest struct {
 	probed    *torrent.SwarmProbe
 }
 
-// AcquireResult: for stream, StreamURL plays FileIndex.
+// AcquireResult: for stream, FileIndex is the file to play.
 type AcquireResult struct {
 	InfoHash  string `json:"infoHash"`
 	FileIndex int    `json:"fileIndex"`
-	StreamURL string `json:"streamUrl"`
 	Status    string `json:"status"`
 	// Existing: the title was downloading already; this is that download
 	// (no second copy is started), or the picked songs were added to it.
@@ -890,10 +889,11 @@ func (s *Service) Discover(ctx context.Context, q string) ([]Candidate, error) {
 		if i < len(shows) {
 			add(KindSeries, shows[i])
 		}
-	s.markTitlesOwned(ctx, out)
 	}
+	s.markTitlesOwned(ctx, out)
 	return out, nil
 }
+
 // markTitlesOwned tells which of the titles the library has, one question per
 // kind. One that fails leaves its titles as not in the library.
 func (s *Service) markTitlesOwned(ctx context.Context, titles []Candidate) {
@@ -917,7 +917,6 @@ func (s *Service) markTitlesOwned(ctx context.Context, titles []Candidate) {
 		}
 	}
 }
-
 
 // searchBoth is TMDB's movie and TV search of q at once; err only when
 // both failed.
@@ -1438,6 +1437,9 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 		if errors.Is(err, torrent.ErrPathInUse) {
 			return AcquireResult{}, wrapErr(ErrInvalid, "Эти файлы уже скачиваются другой раздачей", err)
 		}
+		if errors.Is(err, torrent.ErrBadNames) {
+			return AcquireResult{}, wrapErr(ErrInvalid, torrent.ErrBadNames.Error(), err)
+		}
 		if _, ok := UserMessage(err); ok {
 			return AcquireResult{}, err // a season pack's file list (addSeason)
 		}
@@ -1455,9 +1457,6 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 		a.Meta.AlbumDirs = albumDirs
 		if t, _ := directRelease(AcquireRequest{}, rel); t != "" {
 			a.Meta.Release = t
-		}
-		if errors.Is(err, torrent.ErrBadNames) {
-			return AcquireResult{}, wrapErr(ErrInvalid, torrent.ErrBadNames.Error(), err)
 		}
 	}
 	ih := h.InfoHash()
@@ -1505,7 +1504,6 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 			return AcquireResult{}, uerr(ErrNoFiles, "В раздаче нет подходящего видео. Попробуйте другую")
 		}
 		out.FileIndex = idx
-		out.StreamURL = StreamURL(ih, idx)
 		s.replaceStreams(ctx, a, req)
 	}
 	out.Status = h.Status().Status
@@ -1748,11 +1746,6 @@ func (s *Service) pick(ctx context.Context, req AcquireRequest, sr indexer.Searc
 		m = best.Link
 	}
 	return best.SourceID, "", m, rel, best.Details, nil
-}
-
-// StreamURL is the browser URL of a torrent file.
-func StreamURL(ih string, idx int) string {
-	return "/api/torrent-stream/" + ih + "/" + strconv.Itoa(idx)
 }
 
 // PickFile returns the file to play: for an episode the video whose name

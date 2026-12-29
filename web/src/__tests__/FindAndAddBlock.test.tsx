@@ -23,7 +23,7 @@ function stub() {
     const url = String(input)
     if (url.includes('/api/addons/torrents/x/discover'))
       return json([{ tmdbId: 1, kind: 'movie', title: 'Дюна', year: 2021, poster: 'p.jpg', overview: '', inLibrary: false, libraryItemId: null }])
-    if (url.endsWith('/api/addons/torrents/x/acquire') && init?.method === 'POST') return json({ infoHash: IH, fileIndex: 2, streamUrl: '', status: 'downloading' })
+    if (url.endsWith('/api/addons/torrents/x/acquire') && init?.method === 'POST') return json({ infoHash: IH, fileIndex: 2, status: 'downloading' })
     if (url.endsWith(`/api/addons/torrents/x/watch/${IH}/2`) && init?.method === 'POST') return json({ inputId: 'in-7' })
     if (url.includes('/api/addons/torrents/x/acquire/progress')) return new Response(null, { status: 204 })
     return json({ error: 'нет' }, 404)

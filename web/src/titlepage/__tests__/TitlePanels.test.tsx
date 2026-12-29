@@ -144,7 +144,7 @@ describe('a library series: «Скачать недостающее…» (the ol
 
   it('when the server cannot tell what is missing: only the seasons not on the server, the chosen one downloaded', async () => {
     // x/series/77/rest answers {} here (no seasons): the old sheet
-    const calls = await library(admin, (url, m) => (url.endsWith(`${X}acquire`) && m === 'POST' ? json({ infoHash: 'a'.repeat(40), fileIndex: 0, streamUrl: '', status: 'downloading' }) : undefined))
+    const calls = await library(admin, (url, m) => (url.endsWith(`${X}acquire`) && m === 'POST' ? json({ infoHash: 'a'.repeat(40), fileIndex: 0, status: 'downloading' }) : undefined))
     // a library series: «Следить» too
     expect(await screen.findByRole('button', { name: 'Докачивать новые' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Скачать недостающее…' }))

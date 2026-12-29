@@ -30,7 +30,7 @@ async function open(guide: TitleEpisodes, choice: SourceChoice | null = null, us
     (url, method) => {
       if (url.endsWith('/episodes')) return json(guide)
       if (url.endsWith('/choice')) return json({ choice })
-      if (url.endsWith(`${X}acquire`) && method === 'POST') return json({ infoHash: IH, fileIndex: 0, streamUrl: '', status: 'downloading' })
+      if (url.endsWith(`${X}acquire`) && method === 'POST') return json({ infoHash: IH, fileIndex: 0, status: 'downloading' })
       if (url.includes(`${X}watch/${IH}/`)) return json({ inputId: 'tor-in' })
       if (url.endsWith(`${X}pinned/series/77/play`)) return json({ inputId: 'pin-in' })
       return undefined

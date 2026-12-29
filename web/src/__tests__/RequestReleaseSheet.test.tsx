@@ -22,7 +22,7 @@ function stub(acquired = true, releases: unknown[] = []) {
     const url = String(input)
     if (url.includes('/x/releases')) return json({ releases, rejected: [], failed: [], pending: [], done: true })
     if (url.endsWith('/x/acquire') && init?.method === 'POST')
-      return acquired ? json({ infoHash: 'a'.repeat(40), fileIndex: 0, streamUrl: '', status: 'downloading' }) : json({ error: 'Нет раздач' }, 404)
+      return acquired ? json({ infoHash: 'a'.repeat(40), fileIndex: 0, status: 'downloading' }) : json({ error: 'Нет раздач' }, 404)
     return json({})
   })
   vi.stubGlobal('fetch', f)

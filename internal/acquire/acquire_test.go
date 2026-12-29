@@ -570,7 +570,7 @@ func TestAcquirePicksBestRelease(t *testing.T) {
 	if opt.Mode != torrent.ModeDownload || opt.SaveDir != filepath.Join(e.root, "torrents", "movies") || opt.AddedBy != 1 || opt.WaitingSpace {
 		t.Fatalf("add options %+v", opt)
 	}
-	if res.InfoHash == "" || res.Status != torrent.StatusDownloading || res.StreamURL != "" {
+	if res.InfoHash == "" || res.Status != torrent.StatusDownloading {
 		t.Fatalf("result %+v", res)
 	}
 }
@@ -620,7 +620,7 @@ func TestAcquireStreamPicksEpisode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.FileIndex != 1 || res.StreamURL != "/api/torrent-stream/cccccccccccccccccccccccccccccccccccccccc/1" {
+	if res.FileIndex != 1 {
 		t.Fatalf("result %+v", res)
 	}
 	if len(e.idx.downloads) != 0 {
