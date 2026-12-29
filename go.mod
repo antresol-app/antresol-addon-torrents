@@ -10,7 +10,7 @@ require (
 	github.com/anacrolix/generics v0.3.0
 	github.com/anacrolix/torrent v1.66.2
 	github.com/andybalholm/cascadia v1.3.4
-	// go.sum keeps addonkit v0.3.6's two h1 lines (the build from the
+	// go.sum keeps this version's two h1 lines (the build from the
 	// addon's own repository checks them); in the core repository the
 	// replace makes them unused, so go mod tidy there would drop them
 	github.com/antresol-app/antresol/addonkit v0.3.9
