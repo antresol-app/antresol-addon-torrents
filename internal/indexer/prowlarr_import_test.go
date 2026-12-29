@@ -242,8 +242,24 @@ func TestSnapshotDBRetriesWhileWritten(t *testing.T) {
 	if b, _ := os.ReadFile(dst + "-wal"); string(b) != "w1" {
 		t.Fatalf("wal copy %q", b)
 	}
-	if fileStampsEqual := stampOf(src) == stampOf(src); !fileStampsEqual {
-		t.Fatal("stamp not stable")
+	// the stamp that tells a change: the same without a write, another after
+	// one of the same size, no file's when it is gone
+	for _, p := range []string{src, src + "-wal"} {
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+		before := stampOf(p)
+		if stampOf(p) != before {
+			t.Fatalf("%s: the stamp changed without a write", p)
+		}
+		os.WriteFile(p, []byte("v2"), 0o644)
+		if stampOf(p) == before {
+			t.Fatalf("%s: the stamp missed a write", p)
+		}
+	}
+	if stampOf(filepath.Join(dir, "none")) != (sqlitesnap.Stamp{}) {
+		t.Fatal("a missing file has a stamp")
 	}
 	// No -wal: a plain copy.
 	os.Remove(src + "-wal")
