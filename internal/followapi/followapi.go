@@ -15,10 +15,10 @@ import (
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
-	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
 	"github.com/antresol-app/antresol-addon-torrents/internal/follow"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
 	"github.com/antresol-app/antresol-addon-torrents/internal/pinned"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -34,10 +34,7 @@ type Acquire interface {
 
 // Library is what the routes read of the core's library
 // (coreadapt.Library).
-type Library interface {
-	Item(ctx context.Context, id int64) (library.Item, error)
-	ItemByTMDB(ctx context.Context, kind string, tmdbID int64) (library.Item, error)
-}
+type Library = rating.Library
 
 var _ Library = coreadapt.Library{}
 
@@ -52,6 +49,9 @@ type Deps struct {
 	// Library is the core's library: the voice-over routes' item, and the
 	// rating gate of both families (a title's library item).
 	Library Library
+	// Rating keeps a profile with a rating limit from following a title
+	// above it.
+	Rating *rating.Gate
 	// Watch registers a started stream's file as the profile's input and
 	// returns its id (watch.Deps.Watch); its errors go to WatchError.
 	Watch      func(ctx context.Context, u addonkit.User, ih string, idx int) (string, error)
@@ -70,7 +70,7 @@ func (d Deps) added() {
 // Register adds the routes to mux (the profiles' /api/ routes).
 func Register(mux *http.ServeMux, d Deps) {
 	if d.Follows != nil {
-		registerFollow(mux, d.Follows)
+		registerFollow(mux, d.Follows, d.Rating)
 	}
 	if d.Pins != nil && d.Pins.Tracking != nil && d.Acquire != nil && d.Library != nil {
 		registerPinned(mux, &pinnedAPI{d})

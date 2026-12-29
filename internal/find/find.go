@@ -14,6 +14,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/choice"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -29,6 +30,7 @@ type Acquire interface {
 	EpisodesProgress(ctx context.Context, tmdbID int) []acquire.EpisodeProgress
 	CancelTitle(ctx context.Context, kind string, tmdbID, season int, keep string) (int, error)
 	Promote(ctx context.Context, ih string, force bool) (string, error)
+	WatchTitle(ctx context.Context, ih, file string) (kind string, tmdbID, season, episode int, ok bool)
 	ReleaseFiles(ctx context.Context, req acquire.ReleaseFilesRequest) (acquire.ReleaseFiles, error)
 	Torrents() []acquire.TorrentView
 }
@@ -97,6 +99,8 @@ type Deps struct {
 	// source's title (the web page, an own .torrent file) so a Dolby Vision
 	// only release is known as one.
 	ReleaseName func(ih string) string
+	// Rating hides the movies and series above a profile's rating limit.
+	Rating *rating.Gate
 }
 
 // Register adds the adults' routes to mux (the /api/ routes served once
@@ -135,6 +139,21 @@ func user(r *http.Request) addonkit.User {
 		return *u
 	}
 	return addonkit.User{}
+}
+
+// titleVisible: the request's profile may reach the title by its rating
+// limit; false: the answer is written. Music and books have no TMDB rating
+// and pass.
+func (h *handlers) titleVisible(w http.ResponseWriter, r *http.Request, kind string, tmdbID int) bool {
+	if kind != acquire.KindMovie && kind != acquire.KindSeries {
+		return true
+	}
+	return httpx.TitleVisible(w, r, h.Rating, kind, tmdbID)
+}
+
+// visibleTitles is cs without the movies and series u may not see.
+func (h *handlers) visibleTitles(ctx context.Context, u addonkit.User, cs []acquire.Candidate) []acquire.Candidate {
+	return rating.Filter(ctx, h.Rating, u, cs, func(c acquire.Candidate) (string, int) { return c.Kind, c.TMDBID })
 }
 
 // myLanguages is the profile's «Языки», its interface language when

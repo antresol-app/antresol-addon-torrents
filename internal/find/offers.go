@@ -185,6 +185,16 @@ func (o *offers) hook(ctx context.Context, u *addonkit.User, in json.RawMessage)
 	if !movie {
 		key.season, key.episode = req.Season, req.Episode
 	}
+	// before the answers kept: they are not a profile's
+	gctx, stop := context.WithTimeout(ctx, offersLookup)
+	see, err := o.Rating.Title(gctx, *u, key.kind, key.id)
+	stop()
+	if err != nil {
+		slog.Warn("find: offers: title rating", "kind", key.kind, "tmdbId", key.id, "err", err)
+	}
+	if !see {
+		return nil, nil
+	}
 	// one film, or one episode: else only the remembered release
 	exact := movie || key.season > 0 && key.episode > 0
 

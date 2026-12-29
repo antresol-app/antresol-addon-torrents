@@ -35,6 +35,9 @@ func (h *handlers) seriesRest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.titleVisible(w, r, acquire.KindSeries, int(id)) {
+		return
+	}
 	st, err := h.SeriesRest(r.Context(), int(id))
 	if err != nil {
 		h.restErr(w, r, id, err)
@@ -247,6 +250,9 @@ func (h *restHandlers) queue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tmdbID := int(id)
+	if !h.titleVisible(w, r, acquire.KindSeries, tmdbID) {
+		return
+	}
 	for {
 		run, mine := h.runs.claim(tmdbID)
 		if mine {

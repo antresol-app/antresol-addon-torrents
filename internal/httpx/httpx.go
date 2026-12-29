@@ -1,6 +1,6 @@
 // Package httpx holds what the addon's API packages (admin, find, followapi,
 // migrateapi, watch) share: the JSON error answer, the body and id readers,
-// the adults-only gate and the status of an acquire error.
+// the adults-only gate, the rating gate and the status of an acquire error.
 package httpx
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -74,6 +75,27 @@ func Adults(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// TitleVisible: the request's profile may reach the movie or series by its
+// rating limit; false: the answer is written, 404 for a hidden title (it is
+// not told apart from one that is not there).
+func TitleVisible(w http.ResponseWriter, r *http.Request, g *rating.Gate, kind string, tmdbID int) bool {
+	u, ok := addonkit.UserFrom(r)
+	if !ok {
+		u = &addonkit.User{}
+	}
+	see, err := g.Title(r.Context(), *u, kind, tmdbID)
+	switch {
+	case see:
+		return true
+	case err == nil:
+		WriteErr(w, r, http.StatusNotFound, "Не найдено")
+	case r.Context().Err() == nil:
+		slog.Warn("title rating", "kind", kind, "tmdbId", tmdbID, "err", err)
+		WriteErr(w, r, http.StatusServiceUnavailable, "Каталог недоступен — проверьте интернет")
+	}
+	return false
 }
 
 // msgErr is a service's Russian message with the error it came with.

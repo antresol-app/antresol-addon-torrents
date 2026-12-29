@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 )
 
 // guestU is an adult limited to 12+ (X-Antresol-User maxRating).
@@ -95,4 +96,25 @@ func TestVoiceOversHonourRating(t *testing.T) {
 	if w := e.do("GET", "/api/items/61/voiceovers", guestU, ""); w.Code != http.StatusOK {
 		t.Fatalf("under the limit: %d %s", w.Code, w.Body)
 	}
+}
+
+// A limited profile cannot follow a title above its limit or without a
+// rating; one under it it can.
+func TestFollowHonoursRating(t *testing.T) {
+	e := newEnv(t)
+	e.lib.Items = append(e.lib.Items, library.Item{ID: 70, Kind: "movie", Title: "Ужасы", Rating: "18+", TmdbID: 7, MetaJSON: "{}"})
+	mux := http.NewServeMux()
+	Register(mux, Deps{Follows: e.follows, Library: e.lib, Rating: &rating.Gate{Library: e.lib,
+		Cert: func(_ context.Context, _ string, id int) (string, error) { return map[int]string{42: "12+"}[id], nil }}})
+	e.h = mux
+	for _, body := range []string{`{"kind":"movie","tmdbId":7}`, `{"kind":"movie","tmdbId":8}`} {
+		if w := e.do("POST", "/api/follow", guestU, body); w.Code != http.StatusNotFound {
+			t.Errorf("limited follow %s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if l := e.list(adminU); len(l) != 0 {
+		t.Fatalf("followed: %+v", l)
+	}
+	e.follow(guestU, "series", 42)
+	e.follow(mamaU, "movie", 7)
 }

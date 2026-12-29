@@ -134,6 +134,10 @@ func (f *fakeAcq) Promote(_ context.Context, ih string, force bool) (string, err
 	return "downloading", nil
 }
 
+func (f *fakeAcq) WatchTitle(context.Context, string, string) (string, int, int, int, bool) {
+	return "", 0, 0, 0, false
+}
+
 func (f *fakeAcq) ReleaseFiles(context.Context, acquire.ReleaseFilesRequest) (acquire.ReleaseFiles, error) {
 	return f.files, nil
 }

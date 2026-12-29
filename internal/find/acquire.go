@@ -37,6 +37,9 @@ func (h *handlers) acquire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := in.AcquireRequest
+	if !h.titleVisible(w, r, req.Kind, req.TMDBID) {
+		return
+	}
 	if in.File != "" {
 		file, ok := torrentFile(w, r, in.File)
 		if !ok {
@@ -266,6 +269,17 @@ func (h *handlers) promote(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.ContentLength != 0 && !httpx.Decode(w, r, &in) {
 		return
+	}
+	if user(r).MaxRating != "" {
+		// a watched torrent of a title the profile may not see, or of none
+		kind, tmdbID, _, _, ok := h.Acquire.WatchTitle(r.Context(), r.PathValue("ih"), "")
+		if !ok {
+			httpx.WriteErr(w, r, http.StatusNotFound, "Не найдено")
+			return
+		}
+		if !h.titleVisible(w, r, kind, tmdbID) {
+			return
+		}
 	}
 	st, err := h.Acquire.Promote(r.Context(), r.PathValue("ih"), in.Force && user(r).IsAdmin)
 	if err != nil {

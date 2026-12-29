@@ -207,6 +207,7 @@ func (h *appHandlers) videoTitles(r *http.Request) ([]appTitle, error) {
 	if err != nil {
 		return nil, err
 	}
+	cs = h.visibleTitles(ctx, user(r), cs)
 	out := make([]appTitle, 0, len(cs))
 	for _, c := range cs {
 		if c.Kind != acquire.KindMovie && c.Kind != acquire.KindSeries {
@@ -341,6 +342,9 @@ func (h *appHandlers) checkCall(w http.ResponseWriter, r *http.Request, in appCa
 	}
 	if ref != nil && ref.A && (in.Way != wayKeep || in.Kind != acquire.KindSeries) {
 		httpx.WriteErr(w, r, http.StatusBadRequest, "Неверный запрос") // «Все сезоны» is a download of a series
+		return in, nil, false
+	}
+	if !h.titleVisible(w, r, in.Kind, in.TMDBID) {
 		return in, nil, false
 	}
 	return in, ref, true

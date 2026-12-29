@@ -26,6 +26,7 @@ func (h *handlers) discover(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ctx := tmdb.WithLanguage(r.Context(), i18n.TMDB(i18n.FromContext(r.Context())))
 		cs, err = h.Acquire.Discover(ctx, q.Get("q"))
+		cs = h.visibleTitles(ctx, user(r), cs)
 	}
 	if err != nil {
 		httpx.AcquireErr(w, r, "find", "discover", err)
@@ -55,6 +56,9 @@ func (h *handlers) releases(w http.ResponseWriter, r *http.Request) {
 		Season: queryInt(r, "season"), Episode: queryInt(r, "episode"),
 		ExtID: q.Get("extId"), Title: q.Get("title"), Artist: q.Get("artist"),
 		Year: queryInt(r, "year"), Aliases: q["alias"], AnimeSeason: queryInt(r, "animeSeason"),
+	}
+	if !h.titleVisible(w, r, req.Kind, req.TMDBID) {
+		return
 	}
 	mine := h.myLanguages(r)
 	req.Langs = mine

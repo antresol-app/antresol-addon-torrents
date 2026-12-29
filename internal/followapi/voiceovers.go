@@ -7,6 +7,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -42,7 +43,7 @@ func (v *voiceAPI) item(w http.ResponseWriter, r *http.Request) (int64, bool) {
 		return 0, false
 	}
 	// an item over the profile's rating limit is not told apart from none
-	ok, err = itemVisible(r.Context(), v.Library, user(r), it)
+	ok, err = rating.Item(r.Context(), v.Library, user(r), it)
 	if err != nil {
 		httpx.InternalErr(w, r, "followapi", "voice-over gate", err)
 		return 0, false

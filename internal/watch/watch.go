@@ -20,6 +20,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 	"github.com/antresol-app/antresol/addonkit"
 )
@@ -44,6 +45,8 @@ type Deps struct {
 	Acquire Acquire
 	Library coreadapt.Core
 	Inputs  *Inputs
+	// Rating keeps a profile with a rating limit from a title above it.
+	Rating *rating.Gate
 }
 
 // Register adds the profiles' watch routes to mux (the /api/ routes
@@ -94,6 +97,16 @@ func (h *handlers) watch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := addonkit.UserFrom(r)
+	if u.MaxRating != "" {
+		kind, tmdbID, _, _, ok := h.Acquire.WatchTitle(r.Context(), ih, "")
+		if !ok { // no title, no rating
+			httpx.WriteErr(w, r, http.StatusNotFound, "Файл не найден")
+			return
+		}
+		if !httpx.TitleVisible(w, r, h.Rating, kind, tmdbID) {
+			return
+		}
+	}
 	id, err := h.Deps.Watch(r.Context(), *u, ih, idx)
 	if err != nil {
 		WriteError(w, r, "watch", err)

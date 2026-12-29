@@ -8,6 +8,7 @@ import (
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/follow"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -15,8 +16,8 @@ import (
 // approval; the admin sees who added each download). An adult sees and
 // changes only the follows it added; the admin sees and changes all of
 // them, the follows of deleted profiles too («Профиль удалён»).
-func registerFollow(mux *http.ServeMux, svc *follow.Service) {
-	h := &followAPI{svc: svc}
+func registerFollow(mux *http.ServeMux, svc *follow.Service, gate *rating.Gate) {
+	h := &followAPI{svc: svc, gate: gate}
 	mux.Handle("GET /api/follow", adults(h.list))
 	mux.Handle("POST /api/follow", adults(h.add))
 	mux.Handle("GET /api/follow/by-tmdb", adults(h.byTMDB))
@@ -25,7 +26,10 @@ func registerFollow(mux *http.ServeMux, svc *follow.Service) {
 	mux.Handle("POST /api/follow/{id}/check", adults(h.check))
 }
 
-type followAPI struct{ svc *follow.Service }
+type followAPI struct {
+	svc  *follow.Service
+	gate *rating.Gate
+}
 
 func followErr(w http.ResponseWriter, r *http.Request, what string, err error) {
 	switch {
@@ -133,6 +137,9 @@ func (h *followAPI) add(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := user(r)
+	if (in.Kind == follow.KindMovie || in.Kind == follow.KindSeries) && in.TMDBID > 0 && !httpx.TitleVisible(w, r, h.gate, in.Kind, in.TMDBID) {
+		return
+	}
 	res := ""
 	if in.Resolution != nil {
 		res = *in.Resolution

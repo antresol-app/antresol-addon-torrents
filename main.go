@@ -38,6 +38,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/importer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/libraryhooks"
 	"github.com/antresol-app/antresol-addon-torrents/internal/migrateapi"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol-addon-torrents/internal/store"
 	_ "github.com/antresol-app/antresol-addon-torrents/internal/strings"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
@@ -235,12 +236,14 @@ func main() {
 			// what is left of a series to download reads the pins and the
 			// follows too (GET /api/series/{tmdbId}/rest)
 			restExtras := svc.RestExtras()
+			// a profile's rating limit on every route of a title
+			gate := &rating.Gate{Library: coreadapt.Library{C: core}, Cert: svc.Acq.TitleRating}
 			fd := find.Deps{Acquire: find.Service{Service: svc.Acq}, Languages: profiles.Languages,
 				Approve: core.ApproveRequests, Added: pusher.Changed, AnimeSeasons: svc.Acq.AnimeSeasons,
 				SeriesRest: func(ctx context.Context, tmdbID int) (acquire.SeriesRest, error) {
 					return svc.Acq.SeriesRest(ctx, tmdbID, restExtras)
 				}, Choices: &choice.Store{DB: b.DB}, ReleaseEpisodes: svc.Acq.ReleaseEpisodes,
-				ReleaseName: svc.Acq.ReleaseName, Prepared: &find.Prepared{}}
+				ReleaseName: svc.Acq.ReleaseName, Prepared: &find.Prepared{}, Rating: gate}
 			files, stats := find.Admin(fd)
 			adminAPI.set(admin.Routes(admin.Deps{
 				Acquire: svc.Acq, Sources: svc.Sources, Settings: svc.Settings, NoSeed: svc.NoSeed,
@@ -249,9 +252,9 @@ func main() {
 				Watched: core.Watched, Languages: profiles.Languages, AcquireFiles: files, Stats: stats,
 				Migrate: migrateapi.Routes(migrateapi.Deps{Migrate: svc.Migrate}),
 			}))
-			wd := watch.Deps{Acquire: svc.Acq, Library: coreadapt.Library{C: core}, Inputs: inputs}
+			wd := watch.Deps{Acquire: svc.Acq, Library: coreadapt.Library{C: core}, Inputs: inputs, Rating: gate}
 			// «Следить», the pinned releases, «Найти озвучку…»
-			ad := followapi.Deps{Follows: svc.Follows, Pins: svc.Pins, Acquire: svc.Acq, Library: coreadapt.Library{C: core},
+			ad := followapi.Deps{Follows: svc.Follows, Pins: svc.Pins, Acquire: svc.Acq, Library: coreadapt.Library{C: core}, Rating: gate,
 				Watch: wd.Watch, WatchError: watch.WriteError, Added: pusher.Changed}
 			routes := profileRoutes(wd, fd, ad)
 			// the app protocol: «Смотреть сейчас», «Скачать» and the search

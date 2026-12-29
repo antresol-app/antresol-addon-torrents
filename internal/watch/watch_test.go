@@ -17,6 +17,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
 	"github.com/antresol-app/antresol-addon-torrents/internal/coretest"
+	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	_ "github.com/antresol-app/antresol-addon-torrents/internal/strings"
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 	"github.com/antresol-app/antresol/addonkit"
@@ -589,4 +590,27 @@ func (a *countingAcq) OpenStream(ctx context.Context, h string, idx int) (torren
 		rd, err := open(ctx)
 		return countingReader{rd, a}, err
 	}, release, nil
+}
+
+// A profile with a rating limit does not watch a torrent of a title above
+// it, or of no title at all.
+func TestWatch_HonoursRating(t *testing.T) {
+	const guest = `{"id":5,"name":"Гость","lang":"ru","maxRating":"12+"}`
+	for _, c := range []struct {
+		cert  string
+		title [4]int
+		code  int
+	}{{"18+", [4]int{42, 1, 1, 1}, 404}, {"", [4]int{42, 1, 1, 1}, 404}, {"12+", [4]int{}, 404}, {"12+", [4]int{42, 1, 1, 1}, 200}} {
+		e := newEnv(t)
+		e.acq.title = c.title
+		mux := http.NewServeMux()
+		Register(mux, Deps{Acquire: e.acq, Library: e.lib, Inputs: e.in,
+			Rating: &rating.Gate{Cert: func(context.Context, string, int) (string, error) { return c.cert, nil }}})
+		if w := e.do(mux, "POST", "/api/watch/"+ih+"/0", guest); w.Code != c.code {
+			t.Errorf("cert %q, title %v: %d %s", c.cert, c.title, w.Code, w.Body)
+		}
+		if w := e.do(mux, "POST", "/api/watch/"+ih+"/0", masha); w.Code != 200 {
+			t.Errorf("no limit: %d %s", w.Code, w.Body)
+		}
+	}
 }
