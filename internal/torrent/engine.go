@@ -1609,11 +1609,11 @@ func (e *Engine) pathOwner(en *entry, saveDir, name string, self ...*entry) stri
 	return ""
 }
 
-// sharesPath reports whether any other torrent uses dir/name at all.
-// e.mu must be held.
+// sharesPath reports whether any other torrent uses dir/name at all (a
+// refused one uses nothing). e.mu must be held.
 func (e *Engine) sharesPath(ih, dir, name string) bool {
 	for oih, o := range e.entries {
-		if oih != ih && o.usesPath(dir, name) {
+		if oih != ih && o.usesPath(dir, name) && !e.refused(o) {
 			return true
 		}
 	}
@@ -1650,7 +1650,7 @@ func (e *Engine) RemoveKeeping(ctx context.Context, infohash, root string, keep 
 
 // DataRoot is the torrent's own top-level file or folder, the one a
 // Remove with its data deletes; false for a stream torrent, one being
-// moved or one with no name yet.
+// moved, one with no name yet or a refused one.
 func (e *Engine) DataRoot(infohash string) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1665,6 +1665,18 @@ func (e *Engine) DataRoot(infohash string) (string, bool) {
 // name is only what the link said (dn=): maybe another file's. e.mu held.
 func (en *entry) unresolved() bool { return en.rec.Magnet != "" && !en.nameKnown }
 
+// refused: en's names are bad (checkNames), so it is never started and
+// SaveDir/<its name> is no data of its own: maybe another torrent's folder.
+// Read from the metafile, so it holds as well while the media disk is away
+// and nothing is attached yet. e.mu must be held.
+func (e *Engine) refused(en *entry) bool {
+	if en.nameKnown || en.rec.Magnet != "" {
+		return false
+	}
+	mi, err := metainfo.LoadFromFile(e.metafilePath(en.ih))
+	return err == nil && checkNames(mi.InfoBytes) != nil
+}
+
 // dataRootOf is DataRoot (e.mu held), named as removeIf names it.
 func (e *Engine) dataRootOf(en *entry) (string, bool) {
 	if en.rec.Mode == ModeStream || en.moving || en.rec.SaveDir == "" {
@@ -1676,7 +1688,7 @@ func (e *Engine) dataRootOf(en *entry) (string, bool) {
 			name = info.BestName()
 		}
 	}
-	if en.unresolved() || !validName(name) {
+	if en.unresolved() || !validName(name) || e.refused(en) {
 		return "", false
 	}
 	return filepath.Join(en.rec.SaveDir, name), true
@@ -1799,7 +1811,7 @@ func (e *Engine) removeIf(ctx context.Context, infohash, mode string, deleteData
 		e.mu.Unlock()
 		return err
 	}
-	t, rec, noData := en.t, en.rec, en.unresolved()
+	t, rec, noData := en.t, en.rec, en.unresolved() || e.refused(en)
 	name := rec.Name
 	var info *metainfo.Info
 	if t != nil {
@@ -1842,9 +1854,10 @@ func (e *Engine) removeIf(ctx context.Context, infohash, mode string, deleteData
 		return os.RemoveAll(rec.SaveDir)
 	}
 	if noData {
+		e.log.Info("torrent removed, nothing deleted: it has no data of its own", "infohash", en.ih, "name", name)
 		return nil
 	}
-	if !validName(name) { // checkNames: it never ran, or its files are not SaveDir/name
+	if !validName(name) { // e.g. a bad name whose metafile is gone (refused cannot tell)
 		e.log.Warn("torrent removed, data kept: not a plain name", "infohash", en.ih, "name", name)
 		return nil
 	}

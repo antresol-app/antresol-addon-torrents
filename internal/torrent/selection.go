@@ -134,13 +134,13 @@ func (e *Engine) AddFiles(ctx context.Context, infohash string, files []int) err
 // deleted (truncated to 0 bytes; the empty file stays). A dropped file
 // keeps its data when any of these holds: it shares a piece with a file
 // still selected (that piece is verified across both, see the package
-// doc), another torrent uses the path, the torrent is not a download, the
-// file has another hard link (e.g. placed in the library), or mayEmpty
-// (the caller: e.g. no library row names the path; nil = none may be
-// emptied) says no. The pieces of emptied data are forgotten, so
-// selecting the files again downloads them afresh. Files not selected
-// change nothing; leaving nothing selected is refused (remove the torrent
-// instead).
+// doc), another torrent uses the path, the torrent is not a download or was
+// refused (ErrBadNames: the data is not its own), the file has another hard
+// link (e.g. placed in the library), or mayEmpty (the caller: e.g. no
+// library row names the path; nil = none may be emptied) says no. The
+// pieces of emptied data are forgotten, so selecting the files again
+// downloads them afresh. Files not selected change nothing; leaving nothing
+// selected is refused (remove the torrent instead).
 func (e *Engine) RemoveFiles(ctx context.Context, infohash string, files []int, mayEmpty func(path string) bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -217,7 +217,7 @@ func (e *Engine) RemoveFiles(ctx context.Context, infohash string, files []int, 
 		}
 	}
 	name := inf.BestName()
-	shared := e.sharesPath(en.ih, en.rec.SaveDir, name) || en.rec.Mode != ModeDownload || mayEmpty == nil
+	shared := e.refused(en) || e.sharesPath(en.ih, en.rec.SaveDir, name) || en.rec.Mode != ModeDownload || mayEmpty == nil
 	var forget []int
 	for i := range drop {
 		own := true

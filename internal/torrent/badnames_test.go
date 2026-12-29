@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"net/url"
 	"os"
@@ -75,8 +76,14 @@ func hostileTorrent(t *testing.T, info metainfo.Info, size int) fixture {
 func hostileSeeder(t *testing.T, fx fixture) *atorrent.Client {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, victimName), fx.data, 0o644); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{victimName, "Pack/S01E01.mkv"} { // where the client looks for the data
+		p = filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, fx.data, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg := atorrent.NewDefaultClientConfig()
 	cfg.DataDir, cfg.ListenPort, cfg.Seed = dir, 0, true
@@ -182,7 +189,6 @@ func TestBadNamesMagnetAndRestart(t *testing.T) {
 			dataDir, save := t.TempDir(), t.TempDir()
 			v := newVictim(t, save)
 			bad := hostileTorrent(t, info, len(v.data))
-			seeder := hostileSeeder(t, bad)
 			d, err := db.Open(filepath.Join(dataDir, "vault.db"))
 			if err != nil {
 				t.Fatal(err)
@@ -195,18 +201,11 @@ func TestBadNamesMagnetAndRestart(t *testing.T) {
 			}
 			defer func() { e.Close() }()
 			seedVictim(t, e, v, save)
-			if _, err := e.AddMagnet(ctx, "magnet:?xt=urn:btih:"+bad.ih+"&dn=Film", AddOptions{Mode: ModeDownload, SaveDir: save}); err != nil {
-				t.Fatal(err)
-			}
-			e.mu.Lock()
-			at := e.entries[bad.ih].t
-			e.mu.Unlock()
-			if at.AddClientPeer(seeder) == 0 {
-				t.Fatal("no peer")
-			}
-			waitFor(t, e, bad.ih, 15*time.Second, func(s Status) bool { return s.Status == StatusError || s.Status == StatusSeeding })
-			if s, _ := status(e, bad.ih); s.Error != ErrBadNames.Error() {
-				t.Fatalf("status %+v, want the error of ErrBadNames", s)
+			// a folder of another download, no longer in the list
+			pack := otherPack(t, save)
+			refusedMagnet(t, e, bad, save)
+			if root, ok := e.DataRoot(bad.ih); ok {
+				t.Fatalf("the refused torrent has a data root: %s", root)
 			}
 			if err := e.Resume(ctx, bad.ih); err != nil {
 				t.Fatal(err)
@@ -228,6 +227,9 @@ func TestBadNamesMagnetAndRestart(t *testing.T) {
 				t.Fatal("a restart started the refused torrent")
 			}
 			waitFor(t, e, v.ih, 10*time.Second, func(s Status) bool { return s.Status == StatusSeeding && s.Error == "" })
+			if root, ok := e.DataRoot(bad.ih); ok {
+				t.Fatalf("the refused torrent has a data root after a restart: %s", root)
+			}
 			if err := e.Remove(ctx, bad.ih, true); err != nil {
 				t.Fatal(err)
 			}
@@ -235,8 +237,145 @@ func TestBadNamesMagnetAndRestart(t *testing.T) {
 				t.Fatal("the refused torrent cannot be removed")
 			}
 			v.check(t, "after the removal")
+			checkPack(t, pack, "after the removal")
 		})
 	}
+}
+
+// packData is what otherPack writes.
+var packData = []byte("another download's episode")
+
+// otherPack makes save/Pack/S01E01.mkv, a file of no torrent in the list.
+func otherPack(t *testing.T, save string) string {
+	t.Helper()
+	p := filepath.Join(save, "Pack", "S01E01.mkv")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, packData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func checkPack(t *testing.T, p, when string) {
+	t.Helper()
+	if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, packData) {
+		t.Fatalf("%s: %s was changed or deleted (%v)", when, p, err)
+	}
+}
+
+// refusedMagnet adds bad by magnet and waits until its metadata has come and
+// it is refused.
+func refusedMagnet(t *testing.T, e *Engine, bad fixture, save string) {
+	t.Helper()
+	seeder := hostileSeeder(t, bad)
+	if _, err := e.AddMagnet(context.Background(), "magnet:?xt=urn:btih:"+bad.ih+"&dn=Film", AddOptions{Mode: ModeDownload, SaveDir: save}); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	at := e.entries[bad.ih].t
+	e.mu.Unlock()
+	if at.AddClientPeer(seeder) == 0 {
+		t.Fatal("no peer")
+	}
+	waitFor(t, e, bad.ih, 15*time.Second, func(s Status) bool { return s.Status == StatusError || s.Status == StatusSeeding })
+	if s, _ := status(e, bad.ih); s.Error != ErrBadNames.Error() {
+		t.Fatalf("status %+v, want the error of ErrBadNames", s)
+	}
+}
+
+// packInfo is a refused torrent that also lists the file of otherPack.
+func packInfo() metainfo.Info {
+	return metainfo.Info{Name: "Pack", Files: []metainfo.FileInfo{{Path: []string{"S01E01.mkv"}}, {Path: []string{"..", victimName}}}}
+}
+
+// Leaving a file out of a refused torrent, and removing it with its data
+// without a restart, keep the files another download has under its name.
+func TestRefusedMagnetOwnsNoFiles(t *testing.T) {
+	ctx := context.Background()
+	e := openEngine(t, t.TempDir(), engOpts{})
+	save := t.TempDir()
+	pack := otherPack(t, save)
+	bad := hostileTorrent(t, packInfo(), 1<<20)
+	refusedMagnet(t, e, bad, save)
+	if err := e.RemoveFiles(ctx, bad.ih, []int{0}, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	checkPack(t, pack, "after a file was left out")
+	if err := e.Remove(ctx, bad.ih, true); err != nil {
+		t.Fatal(err)
+	}
+	checkPack(t, pack, "after the removal")
+}
+
+// The same for one removed while the media disk is away, before anything
+// was attached.
+func TestRemoveRefusedWhileOffline(t *testing.T) {
+	ctx := context.Background()
+	dataDir, save := t.TempDir(), t.TempDir()
+	pack := otherPack(t, save)
+	bad := hostileTorrent(t, packInfo(), 1<<20)
+	d := storedTorrent(t, dataDir, save, bad)
+	e, err := New(EngineConfig{DataDir: dataDir, StreamDir: filepath.Join(dataDir, "stream"), LocalOnly: true, StorageCheck: func() error { return errors.New("no disk") }}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	if root, ok := e.DataRoot(bad.ih); ok {
+		t.Fatalf("the refused torrent has a data root: %s", root)
+	}
+	if err := e.Remove(ctx, bad.ih, true); err != nil {
+		t.Fatal(err)
+	}
+	checkPack(t, pack, "after the removal")
+}
+
+// A refused torrent in the list does not hold the file its name leads to:
+// the file's own torrent can be replaced, and removed with its data.
+func TestRefusedHoldsNoPath(t *testing.T) {
+	ctx := context.Background()
+	e := openEngine(t, t.TempDir(), engOpts{})
+	save := t.TempDir()
+	v := newVictim(t, save)
+	seedVictim(t, e, v, save)
+	refusedMagnet(t, e, hostileTorrent(t, metainfo.Info{Name: "./" + victimName}, len(v.data)), save)
+	e.mu.Lock()
+	err := e.replaceable(e.entries[v.ih], "0123456789012345678901234567890123456789")
+	e.mu.Unlock()
+	if err != nil {
+		t.Fatalf("the file's own torrent cannot be replaced: %v", err)
+	}
+	if err := e.Remove(ctx, v.ih, true); err != nil {
+		t.Fatal(err)
+	}
+	if exists(v.links[0]) {
+		t.Fatal("the removed torrent left its file on the disk")
+	}
+	if !exists(v.links[1]) {
+		t.Fatal("the library's file is gone")
+	}
+}
+
+// storedTorrent is the database and the metafile an earlier version left in
+// dataDir with fx downloading into save.
+func storedTorrent(t *testing.T, dataDir, save string, fx fixture) *sql.DB {
+	t.Helper()
+	d, err := db.Open(filepath.Join(dataDir, "vault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if err := os.MkdirAll(filepath.Join(dataDir, "torrents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "torrents", fx.ih+".torrent"), fx.metafile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&store{d}).insert(context.Background(), record{InfoHash: fx.ih, Name: fx.name, Mode: ModeDownload, SaveDir: save, AddedAt: time.Now().UTC(), Status: StatusDownloading}); err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 // A torrent an earlier version added under such a name is not started
@@ -246,20 +385,7 @@ func TestBadNamesOfEarlierVersion(t *testing.T) {
 	v := newVictim(t, save)
 	bad := hostileTorrent(t, metainfo.Info{Name: "./" + victimName}, len(v.data))
 	seeder := hostileSeeder(t, bad)
-	d, err := db.Open(filepath.Join(dataDir, "vault.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	if err := os.MkdirAll(filepath.Join(dataDir, "torrents"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir, "torrents", bad.ih+".torrent"), bad.metafile, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&store{d}).insert(context.Background(), record{InfoHash: bad.ih, Name: bad.name, Mode: ModeDownload, SaveDir: save, AddedAt: time.Now().UTC(), Status: StatusDownloading}); err != nil {
-		t.Fatal(err)
-	}
+	d := storedTorrent(t, dataDir, save, bad)
 	e, err := New(EngineConfig{DataDir: dataDir, StreamDir: filepath.Join(dataDir, "stream"), LocalOnly: true, tick: 100 * time.Millisecond}, d)
 	if err != nil {
 		t.Fatal(err)
@@ -276,8 +402,15 @@ func TestBadNamesOfEarlierVersion(t *testing.T) {
 	if s, _ := status(e, bad.ih); s.Error != ErrBadNames.Error() {
 		t.Fatalf("status %+v, want the error of ErrBadNames", s)
 	}
-	// it is no owner of the path: the file's own torrent runs
+	// it is no owner of the path: the file's own torrent runs, and removed
+	// with its data it takes the file along
 	seedVictim(t, e, v, save)
+	if err := e.Remove(context.Background(), v.ih, true); err != nil {
+		t.Fatal(err)
+	}
+	if exists(v.links[0]) {
+		t.Fatal("the removed torrent left its file on the disk")
+	}
 }
 
 // Removing a magnet that never resolved deletes nothing: its name is what
