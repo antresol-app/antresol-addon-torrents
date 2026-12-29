@@ -82,8 +82,8 @@
 }
 .more {
   position: absolute;
-  right: 8px;
-  bottom: 6px;
+  right: var(--s-2);
+  bottom: var(--s-2);
 }
 /* «Изменить вход…» after the error: a ui/Button link */
 .fix {
