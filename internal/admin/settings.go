@@ -141,6 +141,9 @@ func (s *settings) load(r *http.Request) (settingsView, releaseprefs.Prefs, erro
 	v.FlareSolverrServer = s.FlareSolverrServer
 	if s.FlareSolverrHelper != nil {
 		st := s.FlareSolverrHelper.Status(v.FlareSolverrURL != "" || v.FlareSolverrServer != "")
+		if st.Compose != "" {
+			st.Compose += solverComposeEnv
+		}
 		v.FlareSolverrHelper = &st
 	}
 	if s.Outside != nil {

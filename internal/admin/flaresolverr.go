@@ -20,6 +20,11 @@ import (
 // and clearing it falls back to that one, then to the helper service
 // found on its compose name.
 
+// solverComposeEnv ends the block shown for compose.yml (Helper.Compose has
+// no environment): at its default level FlareSolverr logs the body of every
+// request, and a sign-in's carries the password.
+const solverComposeEnv = "    environment:\n      # the default level logs passwords\n      - LOG_LEVEL=warning\n"
+
 // flareSolverrView is the answer of PUT /api/admin/settings/flaresolverr.
 type flareSolverrView struct {
 	URL     string `json:"url"`               // as saved ("" = none saved)

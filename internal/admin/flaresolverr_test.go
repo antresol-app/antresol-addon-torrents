@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/antresol-app/antresol/addonkit"
+	"gopkg.in/yaml.v3"
 )
 
 // fakeSolver answers GET / as FlareSolverr does (or as something else).
@@ -120,6 +122,14 @@ func TestFlareSolverrHelper(t *testing.T) {
 	}
 	if st := helperOf(); st.Source != addonkit.HelperNone || !strings.Contains(st.Compose, "image: img:1") {
 		t.Fatalf("not found: %+v", st)
+	} else {
+		// a tracker's password never goes to the container's log
+		var c struct {
+			Flaresolverr struct{ Environment []string }
+		}
+		if err := yaml.Unmarshal([]byte(st.Compose), &c); err != nil || !slices.Contains(c.Flaresolverr.Environment, "LOG_LEVEL=warning") {
+			t.Fatalf("the block lacks LOG_LEVEL=warning (%v):\n%s", err, st.Compose)
+		}
 	}
 	hw.Check(context.Background())
 	if st := helperOf(); st.Source != addonkit.HelperNone {

@@ -58,7 +58,7 @@ and run `docker compose up -d`. The addon finds it by its service name
 (`http://flaresolverr:8191`) within half a minute, with nothing to enter;
 **Settings → Server → Download settings → FlareSolverr** then says it was
 found next to the server, and the sources that failed are checked again. While
-it is not found, that row shows the same block.
+it is not found, that row shows this block with a few more limits.
 
 Two settings in that block matter; add them if you set FlareSolverr up
 earlier. It starts a Chrome for every request, and on a small server a few
