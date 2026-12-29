@@ -74,7 +74,7 @@
 }
 .problem {
   font: var(--t-footnote);
-  color: var(--warning);
+  color: var(--destructive-text);
 }
 .progress {
   display: flex;

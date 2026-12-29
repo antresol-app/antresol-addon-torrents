@@ -78,7 +78,7 @@
 }
 .error {
   font: var(--t-footnote);
-  color: var(--destructive);
+  color: var(--destructive-text);
   overflow-wrap: anywhere;
 }
 .lastError {

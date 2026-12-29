@@ -41,7 +41,7 @@
 .sheetError {
   margin-top: var(--s-2);
   font: var(--t-footnote);
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 /* «Остановлены ли Sonarr и Radarr» (a ui/Checkbox) */
 .confirmCheck {

@@ -51,7 +51,7 @@
 .error {
   margin: 0;
   font: var(--t-subhead);
-  color: var(--warning);
+  color: var(--destructive-text);
 }
 .file {
   margin: 0;

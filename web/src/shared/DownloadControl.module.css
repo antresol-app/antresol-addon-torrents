@@ -2,5 +2,5 @@
 .acquireError {
   max-width: 60ch;
   font: var(--t-subhead);
-  color: var(--warning);
+  color: var(--destructive-text);
 }
