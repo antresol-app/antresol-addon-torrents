@@ -299,7 +299,7 @@ func (s *settings) put(w http.ResponseWriter, r *http.Request) {
 		s.Upload.SetUploadLimit(bps)
 	}
 	if s.Acquire != nil {
-		s.Acquire.SetStreamCacheBytes(int64(v.StreamCacheGB * (1 << 30)))
+		s.Acquire.SetStreamCacheBytes(int64(v.StreamCacheGB * 1e9))
 	}
 	out, _, err := s.load(r)
 	if err != nil {

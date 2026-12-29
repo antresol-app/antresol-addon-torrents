@@ -93,7 +93,7 @@ func LoadConf(getenv func(string) string, forced bool, info addonkit.Info, dataD
 		QBURL:            getenv(envQBURL),
 		QBUser:           getenv(envQBUser),
 		QBPassword:       getenv(envQBPassword),
-		StreamCacheBytes: 20 << 30,
+		StreamCacheBytes: 20e9,
 		ForcedNoSeeding:  forced,
 		ImportFrom:       getenv(envImportFrom),
 		ImportDataDir:    getenv(envImportDataDir),

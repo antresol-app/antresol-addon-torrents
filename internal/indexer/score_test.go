@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -150,6 +151,21 @@ func TestScoreYearSizeSeeders(t *testing.T) {
 	p.MaxSizeGB = 3
 	if s, _ := score("Брат 2 (2000) BDRip 1080p", 10, 4*gb, want, p); s != Excluded {
 		t.Fatal("too large not excluded")
+	}
+}
+
+// «До 10 ГБ» counts decimal gigabytes, as a release's size is shown: one shown
+// as «10,5 ГБ» does not pass, one of exactly 10 does.
+func TestScoreSizeLimitIsDecimal(t *testing.T) {
+	want := Wanted{Titles: []string{"Брат 2"}, Year: 2000, Kind: "movie"}
+	p := DefaultPrefs()
+	p.MaxSizeGB = 10
+	s, reasons := score("Брат 2 (2000) BDRip 1080p", 10, 10_500_000_000, want, p)
+	if s != Excluded || !slices.Contains(reasons, "больше 10 ГБ") {
+		t.Errorf("10.5e9 bytes passed «До 10 ГБ»: %d %v", s, reasons)
+	}
+	if s, reasons := score("Брат 2 (2000) BDRip 1080p", 10, 10_000_000_000, want, p); s == Excluded {
+		t.Errorf("exactly 10 GB excluded: %v", reasons)
 	}
 }
 

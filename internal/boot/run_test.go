@@ -81,8 +81,8 @@ func TestBuild_StreamCacheFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Acq.Close()
-	if s.StreamCacheBytes != 3<<30 {
-		t.Fatalf("stream cache %d, want 3 GiB", s.StreamCacheBytes)
+	if s.StreamCacheBytes != 3_000_000_000 {
+		t.Fatalf("stream cache %d, want 3 GB", s.StreamCacheBytes)
 	}
 }
 

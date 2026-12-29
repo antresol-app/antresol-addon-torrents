@@ -598,7 +598,7 @@ func TestSettings_RoundTrip(t *testing.T) {
 	if got.NoSeeding || e.state() != "off" || len(e.eng.noSeed) != 0 {
 		t.Fatalf("a settings save changed no-seeding: %+v state %s engine %v", got, e.state(), e.eng.noSeed)
 	}
-	if len(e.eng.uploads) != 1 || e.eng.uploads[0] != 100*1024 || len(e.acq.cache) != 1 || e.acq.cache[0] != 30<<30 {
+	if len(e.eng.uploads) != 1 || e.eng.uploads[0] != 100*1024 || len(e.acq.cache) != 1 || e.acq.cache[0] != 30_000_000_000 {
 		t.Fatalf("live apply: uploads %v cache %v", e.eng.uploads, e.acq.cache)
 	}
 	// a client that sends only some fields keeps the rest

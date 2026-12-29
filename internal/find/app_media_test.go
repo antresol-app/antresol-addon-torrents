@@ -243,7 +243,7 @@ func TestAppCard_StepAndRun(t *testing.T) {
 	if b := s.Rows[0]; b.Label != "Лучшая раздача" || b.Detail != "Antresol выберет сам" || !b.Final {
 		t.Fatalf("best: %+v", b)
 	}
-	if r := s.Rows[1]; r.Label != torrent.Result.Title || r.Detail != "700 МБ · Трекер · Раздают: 9" || strings.Join(r.Badges, "|") != "RU" || !r.Final {
+	if r := s.Rows[1]; r.Label != torrent.Result.Title || r.Detail != "734 МБ · Трекер · Раздают: 9" || strings.Join(r.Badges, "|") != "RU" || !r.Final {
 		t.Fatalf("torrent row: %+v", r)
 	}
 	if r := s.Rows[2]; r.Detail != "Каталог" || len(r.Badges) != 0 {

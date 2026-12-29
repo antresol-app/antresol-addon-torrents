@@ -142,11 +142,11 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 	} else if u != "" {
 		sources.SetFlareSolverr(u)
 	}
-	gb, err := settings.StreamCacheGB(ctx, float64(c.StreamCacheBytes)/(1<<30))
+	gb, err := settings.StreamCacheGB(ctx, float64(c.StreamCacheBytes)/1e9)
 	if err != nil {
 		return nil, fmt.Errorf("boot: build: %w", err)
 	}
-	cache := int64(gb * (1 << 30))
+	cache := int64(gb * 1e9)
 
 	// the metadata sources the core has on (probed once, here: a key
 	// enabled later takes a restart); nil interfaces, never typed nils

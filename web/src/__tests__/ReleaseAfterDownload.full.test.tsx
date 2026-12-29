@@ -9,7 +9,7 @@ import type { Torrent } from '../types'
 import { DownloadRow } from '../pages/DownloadRow'
 import { ReleaseAfterDownloadRow } from '../pages/Settings'
 
-const GB = 1024 ** 3
+const GB = 1e9
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
 const SETTING = '/api/addons/torrents/x/admin/settings/release-after-download'
 const NAME = 'Отпускать торренты после загрузки'

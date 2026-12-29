@@ -229,7 +229,7 @@ func TestOffers_BestOfEachResolution(t *testing.T) {
 	o := a.Offers[0]
 	if o.Way != "watch" || o.Start != "prepare" || !o.Server || o.Height != 1080 || o.Codec != "h264" || o.HDR || o.DV ||
 		o.SizeBytes != 12<<30 || o.BitrateKbps != 14316 || o.VoiceLang != "ru" || o.Dub != "dub" ||
-		o.Studio != "LostFilm" || o.Original || o.Note != "12 ГБ" || o.Voice != "" {
+		o.Studio != "LostFilm" || o.Original || o.Note != "12,9 ГБ" || o.Voice != "" {
 		t.Fatalf("1080: %+v", o)
 	}
 	if o := a.Offers[1]; o.Height != 2160 || o.Codec != "hevc" || !o.HDR || !o.DV || o.VoiceLang != "ru" {
@@ -299,7 +299,7 @@ func TestOffers_Episode(t *testing.T) {
 	e := newOffEnv(t)
 	e.acq.found = []indexer.ScoredRelease{found("Сёгун / Shogun / Сезон 1 [2024, WEB-DL 1080p] MVO", "http://t/pack", 40, 30)}
 	a := e.ask(t, annaU, episodeAsk(7, 1, 2))
-	if len(a.Offers) != 1 || a.Offers[0].SizeBytes != 0 || a.Offers[0].BitrateKbps != 0 || a.Offers[0].Note != "весь сезон · 40 ГБ" {
+	if len(a.Offers) != 1 || a.Offers[0].SizeBytes != 0 || a.Offers[0].BitrateKbps != 0 || a.Offers[0].Note != "весь сезон · 42,9 ГБ" {
 		t.Fatalf("%+v", a)
 	}
 	if r := refOf(t, a.Offers[0]); r.S != 1 || r.E != 2 || r.L != "http://t/pack" || r.Src != 4 || !r.O {

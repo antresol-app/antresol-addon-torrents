@@ -654,12 +654,13 @@ func truncate(s string, n int) string {
 // sizeText is a size as people read it: «12,3 ГБ», "12.3 GB".
 func sizeText(r *http.Request, n int64) string { return sizeIn(r.Context(), n) }
 
-// sizeIn is sizeText in the language of ctx.
+// sizeIn is sizeText in the language of ctx: decimal units, as the app's
+// own sizes and the «До N ГБ» limit count them.
 func sizeIn(ctx context.Context, n int64) string {
 	units := []string{"Б", "КБ", "МБ", "ГБ", "ТБ"}
 	v, i := float64(n), 0
-	for v >= 1024 && i < len(units)-1 {
-		v /= 1024
+	for v >= 1000 && i < len(units)-1 {
+		v /= 1000
 		i++
 	}
 	num := strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64)

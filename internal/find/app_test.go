@@ -380,7 +380,7 @@ func TestApp_Step_ReleaseRows(t *testing.T) {
 		t.Fatalf("rows: %+v", s.Rows)
 	}
 	r := s.Rows[0]
-	if r.Label != "1080p · HDR · x265 · 12,3 ГБ" || r.Detail != "LostFilm, Кубик в Кубе · Трекер · Раздают: 24" || !r.Final || r.Current ||
+	if r.Label != "1080p · HDR · x265 · 13,2 ГБ" || r.Detail != "LostFilm, Кубик в Кубе · Трекер · Раздают: 24" || !r.Final || r.Current ||
 		strings.Join(r.Badges, "|") != "WEB-DL|Dub|Субтитры: RU" {
 		t.Fatalf("row 0: %+v", r)
 	}
@@ -435,7 +435,7 @@ func TestApp_Step_ReleaseRowsEnglish(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &s) != nil || len(s.Rows) != 1 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if s.Title != "Releases" || s.Rows[0].Label != "720p · 1.5 GB" || s.Rows[0].Detail != "Tracker · Sharing: 3" ||
+	if s.Title != "Releases" || s.Rows[0].Label != "720p · 1.6 GB" || s.Rows[0].Detail != "Tracker · Sharing: 3" ||
 		strings.Join(s.Rows[0].Badges, "|") != "Subtitles: EN" || s.Empty != "No suitable releases found." ||
 		!strings.HasPrefix(s.Note, "Best first.") {
 		t.Fatalf("%+v", s)

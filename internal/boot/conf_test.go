@@ -35,7 +35,7 @@ func TestLoadConf_Defaults(t *testing.T) {
 	}
 	if c.DataDir != "/data" || c.DownloadDir != "/m/torrents" || c.StreamDir != "/m/tmp/vault-stream" ||
 		c.Port != 42069 || !c.UPnP || c.LocalOnly || c.ProwlarrDB != "/prowlarr/prowlarr.db" ||
-		c.StreamCacheBytes != 20<<30 || !c.ForcedNoSeeding || c.ImportFrom != "" ||
+		c.StreamCacheBytes != 20_000_000_000 || !c.ForcedNoSeeding || c.ImportFrom != "" ||
 		!slices.Equal(c.StorageDirs, []string{"/m", "/m/movies", "/m/series"}) {
 		t.Fatalf("Conf = %+v", c)
 	}

@@ -134,7 +134,7 @@ func Score(r Result, info release.Info, want Wanted, p Prefs) (int, []string) {
 	// «Максимальный размер фильма»: a season or series pack is legitimately
 	// much bigger, so the limit applies to movies only.
 	if p.MaxSizeGB > 0 && r.Size > 0 && !series {
-		if float64(r.Size) > p.MaxSizeGB*(1<<30) {
+		if float64(r.Size) > p.MaxSizeGB*1e9 { // decimal, as the size is shown
 			return exclude(fmt.Sprintf("больше %s ГБ", strconv.FormatFloat(p.MaxSizeGB, 'f', -1, 64)))
 		}
 		score += 5

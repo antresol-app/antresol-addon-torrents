@@ -468,7 +468,7 @@ export function ReleaseAfterDownloadRow() {
     setAsking(true)
   }
   const count = st?.releasable?.count ?? 0
-  const gb = new Intl.NumberFormat(lang() === 'en' ? 'en-US' : 'ru-RU', { maximumFractionDigits: 1 }).format((st?.releasable?.bytes ?? 0) / 1024 ** 3)
+  const gb = new Intl.NumberFormat(lang() === 'en' ? 'en-US' : 'ru-RU', { maximumFractionDigits: 1 }).format((st?.releasable?.bytes ?? 0) / 1e9)
   return (
     <ListRow label={t('tsettings.release.label')} hint={t('tsettings.release.hint')} status={error || undefined}>
       <Toggle label={t('tsettings.release.label')} checked={!!st?.on} disabled={!st || busy} onChange={(v) => void change(v)} />
