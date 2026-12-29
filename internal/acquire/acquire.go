@@ -880,12 +880,6 @@ func (s *Service) Discover(ctx context.Context, q string) ([]Candidate, error) {
 		if r.Poster != "" {
 			c.Poster = m.ImageURL("w342", r.Poster)
 		}
-		if s.o.Library != nil {
-			if it, err := s.o.Library.ItemByTMDB(ctx, kind, int64(r.ID)); err == nil {
-				id := it.ID
-				c.InLibrary, c.LibraryItemID = true, &id
-			}
-		}
 		out = append(out, c)
 	}
 	// interleave: TMDB orders each list by relevance
@@ -896,9 +890,34 @@ func (s *Service) Discover(ctx context.Context, q string) ([]Candidate, error) {
 		if i < len(shows) {
 			add(KindSeries, shows[i])
 		}
+	s.markTitlesOwned(ctx, out)
 	}
 	return out, nil
 }
+// markTitlesOwned tells which of the titles the library has, one question per
+// kind. One that fails leaves its titles as not in the library.
+func (s *Service) markTitlesOwned(ctx context.Context, titles []Candidate) {
+	if s.o.Library == nil {
+		return
+	}
+	byKind := map[string][]int64{}
+	for _, c := range titles {
+		byKind[c.Kind] = append(byKind[c.Kind], int64(c.TMDBID))
+	}
+	for kind, ids := range byKind {
+		found, err := s.o.Library.ItemIDsByTMDB(ctx, kind, ids)
+		if err != nil {
+			s.log.Warn("library items", "err", err)
+			continue
+		}
+		for i := range titles {
+			if id, ok := found[int64(titles[i].TMDBID)]; ok && titles[i].Kind == kind {
+				titles[i].InLibrary, titles[i].LibraryItemID = true, &id
+			}
+		}
+	}
+}
+
 
 // searchBoth is TMDB's movie and TV search of q at once; err only when
 // both failed.

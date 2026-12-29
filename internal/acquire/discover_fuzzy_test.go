@@ -2,13 +2,17 @@ package acquire
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
+	"github.com/antresol-app/antresol-addon-torrents/internal/coretest"
 )
 
 // tmdbLike answers TMDB's way: a query matches a title when its words are
@@ -113,6 +117,69 @@ func TestDiscoverExactNeedsNoSecondLook(t *testing.T) {
 	}
 	if len(meta.asked) != 2 {
 		t.Fatalf("asked again: %v", meta.asked)
+	}
+}
+
+// countingLib counts the questions Discover asks the library; fail fails
+// those of one kind.
+type countingLib struct {
+	Library
+	asked []string
+	fail  string
+}
+
+func (l *countingLib) ItemByTMDB(ctx context.Context, kind string, id int64) (library.Item, error) {
+	l.asked = append(l.asked, kind)
+	return l.Library.ItemByTMDB(ctx, kind, id)
+}
+
+func (l *countingLib) ItemIDsByTMDB(ctx context.Context, kind string, ids []int64) (map[int64]int64, error) {
+	l.asked = append(l.asked, kind)
+	if len(ids) == 0 {
+		return nil, errors.New("no ids") // the core's 400
+	}
+	if kind == l.fail {
+		return nil, errors.New("core away")
+	}
+	return l.Library.ItemIDsByTMDB(ctx, kind, ids)
+}
+
+// The library is asked once for all films found and once for all series,
+// and a question that fails leaves its titles as not in the library.
+func TestDiscoverAsksTheLibraryOncePerKind(t *testing.T) {
+	e := newEnv(t)
+	e.svc.o.Metadata = &tmdbLike{movies: gentlemen.movies, shows: gentlemen.shows}
+	lib := &countingLib{Library: &coretest.Library{Items: []library.Item{
+		{ID: 7, Kind: KindMovie, TmdbID: 20871}, {ID: 8, Kind: KindSeries, TmdbID: 236235}, {ID: 9, Kind: KindSeries, TmdbID: 522627}}}}
+	e.svc.o.Library = lib
+	find := func(q string) map[int]int64 {
+		t.Helper()
+		lib.asked = nil
+		cs, err := e.svc.Discover(context.Background(), q)
+		if err != nil || len(cs) == 0 {
+			t.Fatalf("%q: %+v %v", q, cs, err)
+		}
+		in := map[int]int64{}
+		for _, c := range cs {
+			if c.InLibrary != (c.LibraryItemID != nil) {
+				t.Fatalf("%+v", c)
+			}
+			if c.InLibrary {
+				in[c.TMDBID] = *c.LibraryItemID
+			}
+		}
+		slices.Sort(lib.asked)
+		return in
+	}
+	if in := find("Джентельмены"); !maps.Equal(in, map[int]int64{20871: 7, 236235: 8}) || !slices.Equal(lib.asked, []string{KindMovie, KindSeries}) {
+		t.Fatalf("in the library %v, asked %v", in, lib.asked)
+	}
+	if in := find("Офицер"); len(in) != 0 || !slices.Equal(lib.asked, []string{KindMovie}) {
+		t.Fatalf("films only: %v, asked %v", in, lib.asked)
+	}
+	lib.fail = KindMovie
+	if in := find("Джентельмены"); !maps.Equal(in, map[int]int64{236235: 8}) {
+		t.Fatalf("a failed question: %v", in)
 	}
 }
 

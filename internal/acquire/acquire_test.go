@@ -464,6 +464,16 @@ func (l *fakeLib) ItemByTMDB(_ context.Context, kind string, id int64) (library.
 	return library.Item{}, library.ErrNotFound
 }
 
+func (l *fakeLib) ItemIDsByTMDB(ctx context.Context, kind string, ids []int64) (map[int64]int64, error) {
+	out, err := l.Library.ItemIDsByTMDB(ctx, kind, ids)
+	for _, id := range ids {
+		if it, e := l.ItemByTMDB(ctx, kind, id); e == nil {
+			out[id] = it.ID
+		}
+	}
+	return out, err
+}
+
 // Import scans (scanned) and binds paths to ih: bindErr library.ErrNotFound
 // (or a path outside only) is a path the scan did not pick up, another
 // bindErr fails the call. An owner claims what was imported.
