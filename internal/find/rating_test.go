@@ -2,11 +2,15 @@ package find
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol/addonkit"
@@ -102,6 +106,41 @@ func TestFindHonoursRating(t *testing.T) {
 		}
 		if w := do(mux, "GET", path, adultU, ""); !strings.Contains(w.Body.String(), "Матрица") {
 			t.Errorf("no limit %s: %s", path, w.Body)
+		}
+	}
+}
+
+// A limited profile asking for a title that is not on TMDB, or for no title
+// at all, hears that, not that the catalogue is down; a lookup that failed
+// is still a 503.
+func TestRatingOfUnknownTitle(t *testing.T) {
+	acq := ratedAcq{&appAcq{fakeAcq: &fakeAcq{}}}
+	mux := http.NewServeMux()
+	Register(mux, Deps{Acquire: acq, RestPause: -1, Rating: &rating.Gate{Cert: func(ctx context.Context, kind string, id int) (string, error) {
+		switch id {
+		case 404:
+			return "", fmt.Errorf("tmdb: %w", tmdb.ErrNotFound)
+		case 500:
+			return "", errors.New("connection refused")
+		}
+		return (&acquire.Service{}).TitleRating(ctx, kind, id)
+	}}})
+	for _, c := range []struct {
+		id   string
+		code int
+		msg  string
+	}{
+		{"404", http.StatusNotFound, "Не найдено"},
+		{"0", http.StatusBadRequest, "Неизвестный фильм или сериал"},
+		{"500", http.StatusServiceUnavailable, "Каталог недоступен"},
+	} {
+		for _, w := range []*httptest.ResponseRecorder{
+			do(mux, "GET", "/api/releases?kind=movie&tmdbId="+c.id, limitedU, ""),
+			do(mux, "POST", "/api/acquire", limitedU, `{"kind":"movie","mode":"download","tmdbId":`+c.id+`}`),
+		} {
+			if w.Code != c.code || !strings.Contains(w.Body.String(), c.msg) {
+				t.Errorf("title %s: %d %s, want %d %s", c.id, w.Code, w.Body, c.code, c.msg)
+			}
 		}
 	}
 }

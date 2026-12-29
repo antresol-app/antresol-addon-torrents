@@ -13,6 +13,7 @@ import (
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"
 	"github.com/antresol-app/antresol-addon-torrents/internal/rating"
 	"github.com/antresol-app/antresol/addonkit"
 )
@@ -79,18 +80,22 @@ func Adults(next http.Handler) http.Handler {
 
 // TitleVisible: the request's profile may reach the movie or series by its
 // rating limit; false: the answer is written, 404 for a hidden title (it is
-// not told apart from one that is not there).
+// not told apart from one that is not there), an acquire error's own one,
+// 503 when the rating could not be looked up.
 func TitleVisible(w http.ResponseWriter, r *http.Request, g *rating.Gate, kind string, tmdbID int) bool {
 	u, ok := addonkit.UserFrom(r)
 	if !ok {
 		u = &addonkit.User{}
 	}
 	see, err := g.Title(r.Context(), *u, kind, tmdbID)
+	_, own := acquire.UserMessage(err)
 	switch {
 	case see:
 		return true
-	case err == nil:
+	case err == nil, errors.Is(err, acquire.ErrNotFound), errors.Is(err, tmdb.ErrNotFound):
 		WriteErr(w, r, http.StatusNotFound, "Не найдено")
+	case own:
+		AcquireErr(w, r, "rating", "title", err)
 	case r.Context().Err() == nil:
 		slog.Warn("title rating", "kind", kind, "tmdbId", tmdbID, "err", err)
 		WriteErr(w, r, http.StatusServiceUnavailable, "Каталог недоступен — проверьте интернет")
