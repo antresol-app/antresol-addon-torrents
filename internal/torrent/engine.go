@@ -69,6 +69,9 @@ var (
 	ErrStorageOffline = errors.New("torrent: media disk is not available")
 	// ErrOff: the engine was made with EngineConfig.Off.
 	ErrOff = errors.New("torrent: the torrent engine is off on this server")
+	// ErrBadNames: the torrent names its files so that they would land
+	// outside its own file or folder (checkNames); it is never started.
+	ErrBadNames = i18n.Errorf("Имена файлов в раздаче небезопасны: она могла бы записать данные поверх других файлов")
 )
 
 // PathInUseError is ErrPathInUse: the same files (another infohash of the
@@ -531,6 +534,11 @@ func (e *Engine) attachRestored() {
 			e.log.Error("restore torrent", "infohash", en.ih, "err", err)
 			continue
 		}
+		if err := checkNames(spec.InfoBytes); err != nil { // added by an earlier version, or a refused magnet
+			en.rec.Error = err.Error()
+			e.log.Error("restore torrent", "infohash", en.ih, "name", en.rec.Name, "err", err)
+			continue
+		}
 		if spec.InfoBytes != nil {
 			en.nameKnown = true
 			en.content = contentKey(spec.InfoBytes)
@@ -812,6 +820,9 @@ func DirsPresent(dirs ...string) func() error {
 
 // attach adds the entry's torrent to the anacrolix client. e.mu must be held.
 func (e *Engine) attach(en *entry, spec *atorrent.TorrentSpec) error {
+	if err := checkNames(spec.InfoBytes); err != nil {
+		return err
+	}
 	spec.Storage = e.fileStorage(en.rec.SaveDir)
 	if e.cfg.LocalOnly {
 		spec.Trackers, spec.Sources = nil, nil // no network: not even a magnet's xs=
@@ -893,25 +904,18 @@ func (e *Engine) gotInfo(en *entry, t *atorrent.Torrent) (files []int, ok bool) 
 		return nil, false
 	}
 	en.rec.Name = t.Name()
-	en.content = contentKey(t.Metainfo().InfoBytes)
+	infoBytes := t.Metainfo().InfoBytes
+	if err := checkNames(infoBytes); err != nil {
+		e.refuse(en, t, err)
+		return nil, false
+	}
+	en.content = contentKey(infoBytes)
 	// A name learned only now (a magnet resolving) is junior to every torrent
 	// whose name was already known, whatever the add order: those may
 	// already be writing the files.
 	newest := !en.nameKnown
 	en.nameKnown = true
-	if !exists(e.metafilePath(en.ih)) {
-		mi := t.Metainfo()
-		var buf bytes.Buffer
-		if err := mi.Write(&buf); err == nil {
-			if err := writeFileAtomic(e.metafilePath(en.ih), buf.Bytes()); err != nil {
-				e.log.Error("save metafile", "infohash", en.ih, "err", err)
-			} else {
-				en.rec.Magnet = ""
-			}
-		}
-	} else {
-		en.rec.Magnet = ""
-	}
+	e.keepMetafile(en, t)
 	if e.pc.isFresh(en.ih) {
 		if err := e.pc.markAllIncomplete(context.Background(), en.ih, t.NumPieces()); err != nil {
 			e.log.Error("store piece state", "infohash", en.ih, "err", err)
@@ -925,6 +929,43 @@ func (e *Engine) gotInfo(en *entry, t *atorrent.Torrent) (files []int, ok bool) 
 	en.rec.Status = e.statusOf(en).Status
 	e.save(en.rec)
 	return en.rec.Files, true
+}
+
+// keepMetafile stores the metafile of t, whose info is there; the magnet it
+// came by is not needed any more. e.mu must be held.
+func (e *Engine) keepMetafile(en *entry, t *atorrent.Torrent) {
+	if !exists(e.metafilePath(en.ih)) {
+		mi := t.Metainfo()
+		var buf bytes.Buffer
+		if err := mi.Write(&buf); err != nil {
+			return
+		}
+		if err := writeFileAtomic(e.metafilePath(en.ih), buf.Bytes()); err != nil {
+			e.log.Error("save metafile", "infohash", en.ih, "err", err)
+			return
+		}
+	}
+	en.rec.Magnet = ""
+}
+
+// refuse takes a magnet's torrent, whose info has just arrived and names its
+// files badly (cause), out of the client before anything of it is wanted.
+// It stays in the list with the error; its name owns no path (nameKnown
+// stays false), and its stored metafile has a restart refuse it as well.
+// e.mu must be held.
+func (e *Engine) refuse(en *entry, t *atorrent.Torrent, cause error) {
+	e.log.Error("torrent refused", "infohash", en.ih, "name", en.rec.Name, "err", cause)
+	e.keepMetafile(en, t)
+	e.foldCounters(en)
+	en.t, en.uploadOff = nil, false
+	en.rec.Error = cause.Error()
+	en.rec.Status = e.statusOf(en).Status
+	e.save(en.rec)
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		t.Drop()
+	}()
 }
 
 // applyOwnership blocks en when a senior torrent owns its files, otherwise
@@ -1202,8 +1243,37 @@ func (e *Engine) moveFailed(en *entry, from, to string, err error) {
 	e.save(en.rec)
 }
 
+// validName: name is one plain path component, so SaveDir/name is the
+// torrent's own. "/" is its own filepath.Base, and "-" (metainfo.NoName)
+// makes the client put the files into SaveDir itself.
 func validName(name string) bool {
-	return name != "" && name == filepath.Base(name) && name != "." && name != ".."
+	return name != "" && name != "." && name != ".." && name != metainfo.NoName && name == filepath.Base(name) && !strings.Contains(name, "/")
+}
+
+// checkNames refuses (ErrBadNames) a torrent whose files would not all be at
+// SaveDir/<its name> or under it: the client joins the names as they are,
+// so "./Film.mkv" or "x/../Film.mkv" is another torrent's Film.mkv to the
+// disk and a different name to pathOwner. nil or unreadable infoBytes pass
+// (a magnet: checked when it resolves; the client refuses the unreadable).
+func checkNames(infoBytes []byte) error {
+	if infoBytes == nil {
+		return nil
+	}
+	inf, err := (&metainfo.MetaInfo{InfoBytes: infoBytes}).UnmarshalInfo()
+	if err != nil {
+		return nil
+	}
+	if !validName(inf.BestName()) {
+		return ErrBadNames
+	}
+	for _, f := range inf.UpvertedFiles() {
+		for _, c := range f.BestPath() {
+			if c == "" || c == "." || c == ".." || strings.Contains(c, "/") {
+				return ErrBadNames
+			}
+		}
+	}
+	return nil
 }
 
 // checkMove validates a move of from/name to to/name without touching data.
@@ -1339,6 +1409,9 @@ func (e *Engine) add(ctx context.Context, spec *atorrent.TorrentSpec, metafile [
 	case ModeStream, ModeDownload, ModeSeed:
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrBadMode, opt.Mode)
+	}
+	if err := checkNames(spec.InfoBytes); err != nil {
+		return nil, err
 	}
 	files, err := normaliseSelection(opt.Files, spec.InfoBytes)
 	if err != nil {
@@ -1505,13 +1578,16 @@ func (e *Engine) List() []Status {
 }
 
 // usesPath reports whether o's data is (or, with a pending move, will be)
-// dir/name.
+// at dir/name, or dir/name is the folder of its own o got as a namesake
+// (namesakeDir). The paths are compared as the disk sees them, not the names.
 func (o *entry) usesPath(dir, name string) bool {
-	if name == "" || o.removed || o.rec.Name != name {
+	if name == "" || o.removed || o.rec.Name == "" {
 		return false
 	}
-	dir = filepath.Clean(dir)
-	return filepath.Clean(o.rec.SaveDir) == dir || (o.rec.TargetDir != "" && filepath.Clean(o.rec.TargetDir) == dir)
+	p := filepath.Join(dir, name)
+	return filepath.Join(o.rec.SaveDir, o.rec.Name) == p ||
+		(o.rec.TargetDir != "" && filepath.Join(o.rec.TargetDir, o.rec.Name) == p) ||
+		(filepath.Base(p) == o.ih && filepath.Clean(o.rec.SaveDir) == p)
 }
 
 // pathOwner returns the infohash of an older torrent that owns saveDir/name,
@@ -1585,6 +1661,10 @@ func (e *Engine) DataRoot(infohash string) (string, bool) {
 	return e.dataRootOf(en)
 }
 
+// unresolved: a magnet whose metadata never came. It has no data, and its
+// name is only what the link said (dn=): maybe another file's. e.mu held.
+func (en *entry) unresolved() bool { return en.rec.Magnet != "" && !en.nameKnown }
+
 // dataRootOf is DataRoot (e.mu held), named as removeIf names it.
 func (e *Engine) dataRootOf(en *entry) (string, bool) {
 	if en.rec.Mode == ModeStream || en.moving || en.rec.SaveDir == "" {
@@ -1596,7 +1676,7 @@ func (e *Engine) dataRootOf(en *entry) (string, bool) {
 			name = info.BestName()
 		}
 	}
-	if !validName(name) {
+	if en.unresolved() || !validName(name) {
 		return "", false
 	}
 	return filepath.Join(en.rec.SaveDir, name), true
@@ -1719,7 +1799,7 @@ func (e *Engine) removeIf(ctx context.Context, infohash, mode string, deleteData
 		e.mu.Unlock()
 		return err
 	}
-	t, rec := en.t, en.rec
+	t, rec, noData := en.t, en.rec, en.unresolved()
 	name := rec.Name
 	var info *metainfo.Info
 	if t != nil {
@@ -1761,8 +1841,12 @@ func (e *Engine) removeIf(ctx context.Context, infohash, mode string, deleteData
 	if rec.SaveDir == e.streamDir(en.ih) {
 		return os.RemoveAll(rec.SaveDir)
 	}
-	if !validName(name) {
-		return fmt.Errorf("torrent: refusing to delete data for name %q", name)
+	if noData {
+		return nil
+	}
+	if !validName(name) { // checkNames: it never ran, or its files are not SaveDir/name
+		e.log.Warn("torrent removed, data kept: not a plain name", "infohash", en.ih, "name", name)
+		return nil
 	}
 	if keepFile != nil {
 		// the torrent's own files only (none known: none deleted)

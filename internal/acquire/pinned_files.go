@@ -81,6 +81,9 @@ func (s *Service) addPinnedFiles(ctx context.Context, req AcquireRequest, mf []b
 	defer s.series.lock(req.TMDBID)()
 	h, err := s.o.Engine.AddTorrentFile(ctx, mf, opt)
 	if err != nil {
+		if errors.Is(err, torrent.ErrBadNames) {
+			return AcquireResult{}, wrapErr(ErrInvalid, torrent.ErrBadNames.Error(), err)
+		}
 		if errors.Is(err, torrent.ErrStorageOffline) {
 			return AcquireResult{}, wrapErr(ErrUnavailable, "Медиадиск недоступен: загрузки остановлены, пока его не подключат", err)
 		}

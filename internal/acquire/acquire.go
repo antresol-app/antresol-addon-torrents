@@ -1437,6 +1437,9 @@ func (s *Service) Acquire(ctx context.Context, req AcquireRequest) (AcquireResul
 		if t, _ := directRelease(AcquireRequest{}, rel); t != "" {
 			a.Meta.Release = t
 		}
+		if errors.Is(err, torrent.ErrBadNames) {
+			return AcquireResult{}, wrapErr(ErrInvalid, torrent.ErrBadNames.Error(), err)
+		}
 	}
 	ih := h.InfoHash()
 	if req.Force && req.Mode == ModeDownload {

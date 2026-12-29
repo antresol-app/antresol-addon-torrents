@@ -121,6 +121,7 @@ func init() {
 		"%s не найден": "%s not found",
 		"%w: %s уже используется торрентом %s": "%w: %s is already used by torrent %s",
 		"ошибка записи: %s":                    "write error: %s",
+		"Имена файлов в раздаче небезопасны: она могла бы записать данные поверх других файлов": "The torrent’s file names are unsafe: it could write over other files",
 
 		// follow: notes of a check
 		"фильм":            "movie",

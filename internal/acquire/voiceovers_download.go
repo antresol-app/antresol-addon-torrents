@@ -373,6 +373,8 @@ func (s *Service) DownloadVoiceOver(ctx context.Context, req VoiceOverRequest) (
 		switch {
 		case errors.Is(err, torrent.ErrPathInUse):
 			return VoiceOverStarted{}, wrapErr(ErrInvalid, "Эти файлы уже скачиваются другой раздачей", err)
+		case errors.Is(err, torrent.ErrBadNames):
+			return VoiceOverStarted{}, wrapErr(ErrInvalid, torrent.ErrBadNames.Error(), err)
 		case errors.Is(err, torrent.ErrStorageOffline):
 			return VoiceOverStarted{}, wrapErr(ErrUnavailable, "Медиадиск недоступен: загрузки остановлены, пока его не подключат", err)
 		}

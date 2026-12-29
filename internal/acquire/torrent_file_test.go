@@ -72,3 +72,14 @@ func TestAcquireOwnTorrentFile(t *testing.T) {
 		}
 	}
 }
+
+// A torrent the engine refuses for its file names is a refusal the asker
+// reads, not «try another».
+func TestAcquireBadNames(t *testing.T) {
+	e := newEnv(t)
+	e.eng.addErr = torrent.ErrBadNames
+	_, err := e.svc.Acquire(context.Background(), AcquireRequest{TMDBID: 693134, Kind: KindMovie, Mode: ModeDownload, TorrentFile: testMetafile(t, "x", "x.mkv")})
+	if msg, _ := UserMessage(err); !errors.Is(err, ErrInvalid) || msg != torrent.ErrBadNames.Error() {
+		t.Fatalf("%v (%q)", err, msg)
+	}
+}
