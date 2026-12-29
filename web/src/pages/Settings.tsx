@@ -272,7 +272,7 @@ export function Settings() {
         footer={
           <>
             {t('tsettings.solver.about')}{' '}
-            <a href={FLARESOLVERR_DOCS} target="_blank" rel="noreferrer">
+            <a href={FLARESOLVERR_DOCS[lang()]} target="_blank" rel="noreferrer">
               {t('tsettings.solver.docs')}
             </a>
           </>
@@ -284,8 +284,11 @@ export function Settings() {
   )
 }
 
-/** The documentation's page on FlareSolverr: what it is, how to run it and how the addon finds it. */
-export const FLARESOLVERR_DOCS = 'https://github.com/antresol-app/antresol-addon-torrents/blob/main/README.ru.md#flaresolverr--для-сайтов-за-cloudflare'
+/** The documentation's page on FlareSolverr, in the language of the page: what it is, how to run it and how the addon finds it. */
+export const FLARESOLVERR_DOCS = {
+  ru: 'https://github.com/antresol-app/antresol-addon-torrents/blob/main/README.ru.md#flaresolverr--для-сайтов-за-cloudflare',
+  en: 'https://github.com/antresol-app/antresol-addon-torrents/blob/main/README.md#flaresolverr-sites-behind-cloudflare',
+}
 
 /**
  * «FlareSolverr»: the address of the service that gets past Cloudflare for

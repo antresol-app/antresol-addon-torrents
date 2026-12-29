@@ -3,8 +3,9 @@
 // the server forces it. (Was NoSeedingRow's test: the row lived in the
 // core's settings page until the addon took the page.)
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { setLanguagePref } from '@antresol/test-core/i18n/core'
 import type { AdminSettings } from '../types'
 import { Settings, UploadLimitField } from '../pages/Settings'
 
@@ -79,7 +80,10 @@ function server(initial: AdminSettings, o: { failSettings?: boolean; holdSetting
 }
 
 describe('«Не раздавать» keeps its own state', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    setLanguagePref('system')
+  })
 
   it('toggle on, then another setting saved: still on', async () => {
     const srv = server({ ...base })
@@ -211,6 +215,9 @@ describe('the other settings', () => {
     render(<Settings />)
     expect(await screen.findByText(/FlareSolverr — отдельная бесплатная программа/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Как установить и подключить FlareSolverr' })).toHaveAttribute('href', 'https://github.com/antresol-app/antresol-addon-torrents/blob/main/README.ru.md#flaresolverr--для-сайтов-за-cloudflare')
+    // in English, the English page
+    act(() => setLanguagePref('en'))
+    expect(screen.getByRole('link', { name: 'How to install and connect FlareSolverr' })).toHaveAttribute('href', 'https://github.com/antresol-app/antresol-addon-torrents/blob/main/README.md#flaresolverr-sites-behind-cloudflare')
   })
 
   it('names the load failure', async () => {
