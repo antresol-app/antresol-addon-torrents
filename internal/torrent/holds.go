@@ -42,12 +42,10 @@ import (
 // ErrHeld; an open reader's readahead window (≤ 16 MiB) may still complete
 // (anacrolix keeps a reader's priorities until it reads again or closes).
 //
-// The metadata-only fetch torrent (fetchinfo.go) sets
-// TorrentSpec.DisallowDataDownload, a field anacrolix v1.61 never reads (it
-// is not used in client.go AddTorrentSpec/MergeSpec); that torrent never
-// gets a priority or a reader and is dropped once the info is there, so its
-// pending set stays empty. Nothing in the engine calls
-// Torrent.DisallowDataDownload.
+// The metadata-only fetch torrent (fetchinfo.go) never gets a priority or a
+// reader and is dropped once the info is there, so its pending set stays
+// empty. Nothing in the engine calls Torrent.DisallowDataDownload or sets
+// TorrentSpec.DisallowDataDownload.
 
 const writeErrorPrefix = "ошибка записи"
 

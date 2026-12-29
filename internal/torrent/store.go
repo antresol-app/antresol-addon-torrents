@@ -41,7 +41,7 @@ type record struct {
 	Magnet      string
 	Release     json.RawMessage
 	// Files is the selection (AddOptions.Files, normalised); nil = whole
-	// torrent. Written by insert only: it never changes.
+	// torrent. Set by insert, grown and reduced later by selection.go.
 	Files []int
 	// KeepListed: «Не отпускать» — the torrent stays in the list after it
 	// finishes, whatever the release setting says.
@@ -87,7 +87,7 @@ func (s *store) insert(ctx context.Context, r record) error {
 	return err
 }
 
-// updateFiles writes a grown selection (nil = the whole torrent).
+// updateFiles writes a changed selection (nil = the whole torrent).
 func (s *store) updateFiles(ctx context.Context, ih string, files []int) error {
 	var v any
 	if len(files) > 0 {

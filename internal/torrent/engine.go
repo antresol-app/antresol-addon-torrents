@@ -180,7 +180,7 @@ type AddOptions struct {
 	// Files selects the files to download: indexes in Info.UpvertedFiles
 	// order (= FileInfo.Index). nil = the whole torrent. Needs the metafile
 	// (AddTorrentFile); empty or out-of-range selections are refused, and
-	// one naming every file is the same as nil. Fixed once added.
+	// one naming every file is the same as nil. selection.go changes it later.
 	Files []int
 	// history (Replace): the added row takes AddedAt and the transfer
 	// counters from it, and CompletedAt too with keepCompleted (a
@@ -833,12 +833,12 @@ func (e *Engine) attach(en *entry, spec *atorrent.TorrentSpec) error {
 	if err != nil {
 		return err
 	}
-	// TorrentSpec.DisallowDataDownload/Upload are never read by anacrolix
-	// v1.61, so a hold is applied here: no upload while paused, and no
-	// priorities (applyWanted, once the info is there) while held — never
-	// DisallowDataDownload (see holds.go).
-	// With seeding off nothing is uploaded from the first moment, not only
-	// from the next sweepNoSeeding.
+	// The spec's DisallowData* are not set (the client honours them for a new
+	// torrent only): a hold is applied here, right after the add. No upload
+	// while paused, and no priorities (applyWanted, once the info is there)
+	// while held — never DisallowDataDownload (see holds.go).
+	// With seeding off nothing is uploaded from here on, not only from the
+	// next sweepNoSeeding.
 	en.uploadOff = false // decided anew by every attach, never inherited
 	if en.hold == StatusPaused {
 		t.DisallowDataUpload()

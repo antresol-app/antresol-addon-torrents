@@ -256,8 +256,7 @@ func filePriorities(at *atorrent.Torrent) []atorrent.PiecePriority {
 
 // Every hold stops the download (nothing wanted) and releasing it restores
 // exactly the selection: whole torrent and selection, pause / space /
-// write error, and a paused torrent restored after a restart (the
-// TorrentSpec hold flags are never read by anacrolix v1.61).
+// write error, and a paused torrent restored after a restart.
 func TestHoldsStopAndRestoreSelection(t *testing.T) {
 	ctx := context.Background()
 	fx := newMultiFixture(t, 16<<10, 32<<10, 32<<10, 32<<10)

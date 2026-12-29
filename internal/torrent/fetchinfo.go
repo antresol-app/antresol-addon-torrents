@@ -176,9 +176,9 @@ func (e *Engine) fetchOnce(ctx context.Context, spec *atorrent.TorrentSpec) ([]b
 		return nil, err
 	}
 	if isNew {
-		// Drop only the torrent this fetch created. (TorrentSpec's
-		// DisallowData* are never read by anacrolix v1.61: the call is the
-		// switch.)
+		// Only the torrent this fetch created: no upload, and dropped at the
+		// end. (The spec's DisallowDataUpload would do it from the start; it
+		// is not set here.)
 		t.DisallowDataUpload()
 		defer t.Drop()
 	}
