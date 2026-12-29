@@ -23,7 +23,7 @@ var noSeedingCallers = map[string]bool{
 }
 
 // TestNoSeedingSingleCaller: no .go file of the module (every package,
-// build-tagged and legacy/ included; tests left out) but noSeedingCallers
+// build-tagged included; tests left out) but noSeedingCallers
 // reaches the engine's SetNoSeeding: every settings save goes through
 // NoSeed.Apply.
 func TestNoSeedingSingleCaller(t *testing.T) {

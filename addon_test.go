@@ -55,7 +55,7 @@ func TestManifest(t *testing.T) {
 	hooks := append([]string{"files.plan", "files.pause", "files.resume", "files.stop", "files.detach", "files.attach", "files.release",
 		"library.pending", "disk.usage", "requests.open", "requests.title", "requests.search"}, trackinghooks.Names...)
 	// «Переезд»'s leftovers for the core's screen, and 0.4.0; the
-	// music import stays fenced: no imports permission, no import.* hook
+	// music import is not here: no imports permission, no import.* hook
 	hooks = append(hooks, "migrate.leftovers")
 	// TV channels that download their programmes ahead of air
 	hooks = append(hooks, "channels.fetch")
@@ -107,15 +107,11 @@ func TestHealth_BootError(t *testing.T) {
 	}
 }
 
-// TestManifest_NoImportWhileFenced: while the music import is fenced,
-// the manifest claims none of its contract — no import.* hook, no imports
-// permission — so the core finds no import addon and degrades to the file
-// import; «Переезд»'s leftovers are declared.
-func TestManifest_NoImportWhileFenced(t *testing.T) {
-	fenced, err := os.ReadFile("tools/fenced.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+// TestManifest_NoImport: the addon has no music import, so the manifest
+// claims none of its contract — no import.* hook, no imports permission —
+// and the core falls back to its file import; «Переезд»'s leftovers are
+// declared.
+func TestManifest_NoImport(t *testing.T) {
 	raw, err := os.ReadFile("antresol-addon.json")
 	if err != nil {
 		t.Fatal(err)
@@ -130,16 +126,13 @@ func TestManifest_NoImportWhileFenced(t *testing.T) {
 	if !slices.Contains(m.Hooks, "migrate.leftovers") {
 		t.Errorf("hooks %v: want migrate.leftovers", m.Hooks)
 	}
-	if !strings.Contains(string(fenced), "\ninternal/musicimport/") {
-		return // the music import is wired: its own tests own the manifest
-	}
 	for _, h := range m.Hooks {
 		if strings.HasPrefix(h, "import.") {
-			t.Errorf("hook %s declared while internal/musicimport is fenced", h)
+			t.Errorf("hook %s declared without a music import", h)
 		}
 	}
 	if slices.Contains(m.Permissions, "imports") {
-		t.Error("permission imports declared while internal/musicimport is fenced")
+		t.Error("permission imports declared without a music import")
 	}
 }
 

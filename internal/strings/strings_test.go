@@ -29,14 +29,14 @@ const ctxSep = "\x04"
 // test data and dot folders.
 func skipDir(rel, name string) bool {
 	switch rel {
-	case "internal/corecopy", "internal/strings", "web", "legacy":
+	case "internal/corecopy", "internal/strings", "web":
 		return true
 	}
 	return name == "testdata" || name == "node_modules" || (gostrings.HasPrefix(name, ".") && name != ".")
 }
 
 // goSources parses every non-test Go file of the module that the build
-// compiles (fenced //go:build ignore files are left out), by path relative
+// compiles (//go:build ignore files are left out), by path relative
 // to the module root.
 func goSources(t *testing.T) (map[string]*ast.File, *token.FileSet) {
 	t.Helper()

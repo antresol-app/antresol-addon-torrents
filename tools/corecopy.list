@@ -39,7 +39,6 @@ metadata/musicbrainz/artist.go metadata/musicbrainz/catalog.go metadata/musicbra
 metadata/openlibrary/client.go
 subtitles/sidecar.go
 extaudio/*.go
-# the leaf types of the playlist import and the migration: musicimport
-# and migrate import them under the old names, playlistimport and mediaimport
-playlistimport/model/*.go
+# the leaf types of the migration: migrate imports them under the old name,
+# mediaimport
 mediaimport/runkit/*.go

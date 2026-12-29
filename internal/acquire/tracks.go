@@ -14,7 +14,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/torrent"
 )
 
-// The music import's hand-off (musicimport.Queue): some songs of one
+// The hand-off of a music import: some songs of one
 // album, downloaded with the track selection of «Выбрать релиз…» into a new
 // album folder or into the folder of the album the library has already.
 
