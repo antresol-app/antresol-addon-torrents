@@ -63,7 +63,7 @@
   background: var(--fill-4);
   border: 1px solid var(--glass-border);
 }
-.empty svg {
+.empty > svg {
   color: var(--label-3);
 }
 .empty h3 {

@@ -141,7 +141,7 @@
   font: var(--t-subhead);
   color: var(--label-2);
 }
-.empty svg {
+.empty > svg {
   color: var(--label-3);
 }
 .emptyTitle {
