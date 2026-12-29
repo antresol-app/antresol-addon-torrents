@@ -148,8 +148,3 @@
   font-weight: var(--w-semibold);
   color: var(--label);
 }
-@media (prefers-reduced-motion: reduce) {
-  .bar > span {
-    transition: none;
-  }
-}

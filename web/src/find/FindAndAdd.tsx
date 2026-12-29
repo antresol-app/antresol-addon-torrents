@@ -63,10 +63,10 @@ function libraryPath(c: Candidate): string | undefined {
   return cardHref({ id: c.libraryItemId, kind, title: c.title, subtitle: '', poster: '', backdrop: '', logo: '', progress: 0, onServer: true })
 }
 
-/** The catalog of «Найти и добавить» that fits a scope. */
 /** The scopes that take one kind of the video catalog's answer, and what the section is then called. */
 const SCOPE_KIND: Partial<Record<SearchScope, string>> = { movies: 'movie', series: 'series' }
 const SCOPE_LABEL: Partial<Record<SearchScope, Key>> = { movies: 'common.movies', series: 'common.series' }
+/** The catalog of «Найти и добавить» that fits a scope. */
 const SCOPE_DISCOVER: Record<SearchScope, DiscoverKind> = { all: 'video', movies: 'video', series: 'video', music: 'music', books: 'book', audiobooks: 'audiobook', comics: 'comic' }
 /** «Фильмы» / «Сериалы»: the other kind of the same answer, a few of it under its own heading (the scope switches to it for the rest). */
 const SCOPE_OTHER: Partial<Record<SearchScope, { scope: SearchScope; kind: string; title: Key }>> = {
