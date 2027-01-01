@@ -517,7 +517,8 @@ func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in app
 		rows = append(rows, appRow{Ref: appRef{K: refBest, S: season, Q: quality, A: all}.encode(), Label: label,
 			Detail: detail, Final: true})
 	}
-	for _, rel := range resp.Releases {
+	releases, found := inQuality(resp.Releases, quality)
+	for _, rel := range releases {
 		if len(rows) >= maxAppRows {
 			break
 		}
@@ -549,6 +550,9 @@ func (h *appHandlers) releaseStep(w http.ResponseWriter, r *http.Request, in app
 	if all {
 		note = tr(r, "Ниже — раздачи сразу нескольких сезонов. «Лучшая раздача каждого сезона» ищет раздачу отдельно для каждого сезона.")
 	}
+	if !found {
+		note = strings.TrimSpace(tr(r, "В качестве %s раздач нет, показаны остальные.", qualityLabel(quality)) + " " + note)
+	}
 	if n := failedNames(resp.Failed); n != "" {
 		note = strings.TrimSpace(note + " " + tr(r, "Не ответили: %s. Остальные источники проверены.", n))
 	}
@@ -564,6 +568,25 @@ func failedNames(failed []indexer.SourceError) string {
 		}
 	}
 	return strings.Join(names, ", ")
+}
+
+// inQuality are the releases of the quality chosen in the step before ("":
+// any), in their order. None of them in it: all of them, and false.
+func inQuality(all []indexer.ScoredRelease, quality string) ([]indexer.ScoredRelease, bool) {
+	want, err := strconv.Atoi(strings.TrimSuffix(quality, "p"))
+	if err != nil || len(all) == 0 {
+		return all, true
+	}
+	var out []indexer.ScoredRelease
+	for _, rel := range all {
+		if rel.Info.Resolution == want {
+			out = append(out, rel)
+		}
+	}
+	if len(out) == 0 {
+		return all, false
+	}
+	return out, true
 }
 
 // qualityLabel is a download quality as the picker names it.

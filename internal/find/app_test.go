@@ -490,6 +490,40 @@ func TestApp_Step_KeepMovie(t *testing.T) {
 	}
 }
 
+// The quality chosen in the step before is the quality of the list: its
+// releases only, in their order; none of them: all, and the note says so.
+func TestApp_Step_KeepListsTheQualityChosen(t *testing.T) {
+	e := newAppEnv(t)
+	at := func(link string, resolution int) indexer.ScoredRelease {
+		r := relL(link, "magnet:?xt=urn:btih:"+link)
+		r.Info.Resolution = resolution
+		return r
+	}
+	e.acq.relResp = indexer.SearchResponse{Releases: []indexer.ScoredRelease{at("a7", 720), at("b0", 0), at("c1", 1080), at("d7", 720), at("e1", 1080)}}
+	qualities := e.step(t, `{"way":"keep","kind":"series","tmdbId":10,"season":1}`).Rows
+	list := func(quality int) (links, note string) {
+		t.Helper()
+		s := e.step(t, refBody("keep", "series", 10, qualities[quality].Ref, ""))
+		for _, row := range s.Rows[1:] { // after «Лучшая раздача»
+			ref, ok := parseRef(row.Ref)
+			if !ok {
+				t.Fatalf("ref: %+v", row)
+			}
+			links += strings.TrimPrefix(ref.L, "magnet:?xt=urn:btih:") + " "
+		}
+		return links, s.Note
+	}
+	for i, want := range []string{"a7 b0 c1 d7 e1 ", "a7 d7 ", "c1 e1 ", "a7 b0 c1 d7 e1 "} {
+		links, note := list(i)
+		if links != want || (note != "") != (i == 3) {
+			t.Errorf("%s: %q, note %q; want %q", qualities[i].Label, links, note, want)
+		}
+	}
+	if _, note := list(3); note != "В качестве 4K раздач нет, показаны остальные." {
+		t.Errorf("note: %q", note)
+	}
+}
+
 func TestApp_Step_KeepSeriesAsksSeasonThenQuality(t *testing.T) {
 	e := newAppEnv(t)
 	seasons := e.step(t, `{"way":"keep","kind":"series","tmdbId":10}`)

@@ -35,6 +35,7 @@ func init() {
 		"Ниже — раздачи сразу нескольких сезонов. «Лучшая раздача каждого сезона» ищет раздачу отдельно для каждого сезона.": "Below are releases of several seasons at once. “Best release of each season” looks for a release of each season separately.",
 		"Подходящих раздач не нашлось.":                                                  "No suitable releases found.",
 		"Лучшие — сверху. Antresol учитывает качество, озвучку и сколько людей раздают.": "Best first. Antresol weighs quality, audio and how many people are sharing.",
+		"В качестве %s раздач нет, показаны остальные.":                                  "No releases in %s, showing the others.",
 		"Не ответили: %s. Остальные источники проверены.":                                "No response from: %s. The other sources were checked.",
 		// a release's lines
 		"Раздают: %d":         "Sharing: %d",

@@ -44,7 +44,7 @@ func TestApp_KeepAllSeasons_Steps(t *testing.T) {
 	pack := indexer.ScoredRelease{SourceID: 4, Info: release.Info{Resolution: 1080, IsSeasonPack: true}}
 	pack.Result.Title = "Сериал. Все сезоны 1080p"
 	pack.Result.Link = "http://t/all.torrent"
-	multi := indexer.ScoredRelease{SourceID: 4}
+	multi := indexer.ScoredRelease{SourceID: 4, Info: release.Info{Resolution: 1080}}
 	multi.Result.Title = "Show.S01-S02.1080p"
 	multi.Result.Link = "http://t/s12.torrent"
 	single := indexer.ScoredRelease{SourceID: 4, Info: release.Info{Resolution: 1080}}
