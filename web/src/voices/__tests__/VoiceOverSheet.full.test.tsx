@@ -9,7 +9,7 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 
 const lostfilm: VoiceOverCandidate = {
   id: 'a1', sourceId: 1, sourceName: 'RuTracker', title: 'Миллиарды / Billions [S03] (2018) Звуковая дорожка LostFilm',
-  studio: 'LostFilm', studios: ['LostFilm'], seeders: 12, size: 2.4 * 1024 ** 3,
+  studio: 'LostFilm', studios: ['LostFilm'], seeders: 12, size: 2.4e9,
   coverage: { have: 10, total: 10, known: true, exact: false },
 }
 const kubik: VoiceOverCandidate = {

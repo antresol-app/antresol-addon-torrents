@@ -34,6 +34,12 @@ export interface ReleaseTableProps {
   busy?: { link: string; mode: 'stream' | 'download' } | null
   /** Movies and series: one action per row, the mode's («Смотреть» or «Загрузить»). Absent: both, as music and books have today. */
   mode?: 'stream' | 'download'
+  /**
+   * The quality asked for before the table opened ('1080p'): the list holds its
+   * releases, the others wait behind «Другое качество». None in it: all are
+   * listed and a line says so.
+   */
+  quality?: string
   /** A first row above the list with one action (the mode's): the server's pick, no need to read the list. */
   best?: { label: string; run: () => void; busy?: boolean }
   onPick: (r: Release, mode: 'stream' | 'download') => void
@@ -104,6 +110,13 @@ export function coversText(r: Pick<Release, 'covers'>): string {
 const videoTags = (r: Release) => {
   const subs = subsBadge(r)
   return subs ? [...tags(r), subs] : tags(r)
+}
+
+/** The releases of `quality` ('1080p'; '' or absent: any) and the rest, each in the order given. */
+export function splitByQuality(list: Release[], quality?: string): { shown: Release[]; others: Release[] } {
+  const want = parseInt(quality ?? '', 10)
+  if (!want) return { shown: list, others: [] }
+  return { shown: list.filter((r) => r.resolution === want), others: list.filter((r) => r.resolution !== want) }
 }
 
 /** A column the person sorted by; null = the server's order (best first). */
@@ -270,11 +283,12 @@ function Row({ r, busy, onPick, video, mode, onPickTracks, tracksOnly, readOnly,
   )
 }
 
-export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases, season, episode, animeSeason, busy, mode, best, onPick, onPickTracks, tracksOnly, admin = false, pin }: ReleaseTableProps) {
+export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases, season, episode, animeSeason, busy, mode, quality: wanted, best, onPick, onPickTracks, tracksOnly, admin = false, pin }: ReleaseTableProps) {
   const t = useT()
   const video = isVideo(kind)
   const [state, setState] = useState<State>({ status: 'loading' })
   const [showRejected, setShowRejected] = useState(false)
+  const [showOthers, setShowOthers] = useState(false)
   const [sort, setSort] = useState<ReleaseSort>(null)
   const [attempt, setAttempt] = useState(0)
   const aliasKey = (aliases ?? []).join('\n') // a new array per render must not search again
@@ -332,6 +346,10 @@ export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases
   }
   const { releases, rejected, failed } = state.data
   const { pending } = state
+  const split = splitByQuality(releases, wanted)
+  // every source has answered and none has the quality asked for: the others are the list
+  const noneInIt = pending.length === 0 && split.shown.length === 0 && split.others.length > 0
+  const { shown, others } = noneInIt ? { shown: split.others, others: [] } : split
   return (
     <div className={styles.table}>
       {/* «the other sources were checked»: only once all of them were */}
@@ -345,7 +363,7 @@ export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases
       {/* one announcement while the sources answer, one when all have: the
           visible line below changes with each answer and stays silent */}
       <p className="visually-hidden" role="status">
-        {pending.length > 0 ? t('comp.release.searching') : t('comp.release.found', { count: releases.length })}
+        {pending.length > 0 ? t('comp.release.searching') : t('comp.release.found', { count: shown.length })}
       </p>
       {pending.length > 0 && (
         <p className={styles.pending} aria-live="off">
@@ -353,17 +371,37 @@ export function ReleaseTable({ tmdbId, kind, extId, title, artist, year, aliases
           {t('comp.release.pending', { names: [...new Set(pending.map((p) => p.name))].join(', ') })}
         </p>
       )}
-      {/* the header and both lists share one grid: their columns line up */}
+      {noneInIt && (
+        <p className={styles.pending} role="status">
+          {t('comp.release.noneInQuality', { quality: wanted === '2160p' ? '4K' : (wanted ?? '') })}
+        </p>
+      )}
+      {/* the header and the lists share one grid: their columns line up */}
       <div className={styles.grid}>
-        {releases.length > 1 && <SortHeader sort={sort} onSort={setSort} />}
-        {releases.length > 0 ? (
+        {shown.length > 1 && <SortHeader sort={sort} onSort={setSort} />}
+        {shown.length > 0 ? (
           <ul className={styles.list} aria-label={t('comp.release.list')}>
-            {sortReleases(releases, sort).map((r) => (
+            {sortReleases(shown, sort).map((r) => (
               <Row key={`${r.sourceId}-${releaseLink(r)}-${r.title}`} r={r} busy={busy} onPick={onPick} video={video} mode={mode} onPickTracks={onPickTracks} tracksOnly={tracksOnly} pin={pin} />
             ))}
           </ul>
         ) : (
           pending.length === 0 && <p className={styles.state}>{t('comp.release.none')}</p>
+        )}
+        {others.length > 0 && (
+          <>
+            <button type="button" className={styles.more} aria-expanded={showOthers} onClick={() => setShowOthers((v) => !v)}>
+              <Icon name={showOthers ? 'chevronDown' : 'chevronRight'} size={14} strokeWidth={2.4} />
+              {t('comp.release.othersCount', { count: others.length })}
+            </button>
+            {showOthers && (
+              <ul className={styles.list} aria-label={t('comp.release.others')}>
+                {sortReleases(others, sort).map((r) => (
+                  <Row key={`${r.sourceId}-${releaseLink(r)}-${r.title}`} r={r} busy={busy} onPick={onPick} video={video} mode={mode} onPickTracks={onPickTracks} tracksOnly={tracksOnly} pin={pin} />
+                ))}
+              </ul>
+            )}
+          </>
         )}
         {rejected.length > 0 && (
           <>

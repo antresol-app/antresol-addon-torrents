@@ -514,6 +514,7 @@ export function DownloadSheet({ kind, tmdbId, title, poster, backdrop, year, sea
           season={series && !all && !animeOn ? current : undefined}
           animeSeason={animeOn && anime > 0 ? anime : undefined}
           mode="download"
+          quality={sheetQuality}
           best={animeOn && anime > 0 ? undefined : { label: all ? t('item.bestEachSeason') : t('item.bestRelease'), run: downloadBest, busy: busy === 'download' && !picked }}
           busy={picked}
           onPick={pick}

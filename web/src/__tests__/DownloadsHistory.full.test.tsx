@@ -29,7 +29,7 @@ const tor = (o: Partial<Torrent>): Torrent => ({
 
 const past = (o: Partial<HistoryEntry> = {}): HistoryEntry => ({
   infoHash: '0cde8e877592568f70a1133bd3f2714ca514f4c4', kind: 'series', title: 'Миллиарды', tmdbId: 62852, season: 1, name: 'Billions.S01.1080p',
-  size: 34 * 2 ** 30, files: 12, addedByName: 'Мама',
+  size: 34.5e9, files: 12, addedByName: 'Мама',
   endedAt: '2026-11-20T16:35:25Z', reason: 'released', ...o,
 })
 
@@ -83,7 +83,7 @@ describe('Downloads: «История»', () => {
     expect(within(row).getByText('Миллиарды')).toBeInTheDocument()
     expect(within(row).getByText('Отпущен')).toBeInTheDocument()
     expect(within(row).getByText('Сезон 1')).toBeInTheDocument()
-    expect(within(row).getByText('34,0 ГБ')).toBeInTheDocument()
+    expect(within(row).getByText('34,5 ГБ')).toBeInTheDocument()
     expect(within(row).getByText('12 файлов')).toBeInTheDocument()
     expect(within(row).getByText('Добавил: Мама')).toBeInTheDocument()
     expect(within(sectionOf('История')).getByText(/Их файлы остались в медиатеке/)).toBeInTheDocument()

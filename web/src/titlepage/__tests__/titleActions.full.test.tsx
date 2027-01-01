@@ -27,9 +27,10 @@ const rel: Release = {
 
 let progress: { status: string; done: number; size: number; stalled?: string } | null = null
 let pin: object | null = null
+let found: Release[] = [rel]
 
 function addon(url: string, method: string, body: unknown): Response | undefined {
-  if (url.includes(`${X}releases`)) return json({ releases: [rel], rejected: [], failed: [] })
+  if (url.includes(`${X}releases`)) return json({ releases: found, rejected: [], failed: [] })
   // the batch form too (titles asked in the same moment)
   if (url.includes(`${X}acquire/progress/batch`)) {
     const keys = new URL(url, 'http://x').searchParams.getAll('t')
@@ -68,6 +69,7 @@ beforeEach(() => {
   otherWay.on = false
   progress = null
   pin = null
+  found = [rel]
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -195,6 +197,29 @@ describe('«Скачать» and the ring of a running download', () => {
     const best = within(sheet).getByText('Лучшая раздача — выберет Antresol').closest('[data-best]') as HTMLElement
     await userEvent.click(within(best).getByRole('button', { name: 'Загрузить' }))
     await waitFor(() => expect(acquires(calls)).toEqual([{ tmdbId: 42, kind: 'movie', mode: 'download', quality: '1080p' }]))
+  })
+
+  it('the release table holds the quality asked; the others wait behind «Другое качество»', async () => {
+    found = [{ ...rel, title: 'Dune.720p', link: 'https://t/720', resolution: 720 }, { ...rel, title: 'Dune.BDRip-AVC', link: 'https://t/sd', resolution: undefined, sd: true }, { ...rel, title: 'Dune.1080p', link: 'https://t/1080', resolution: 1080 }]
+    await open(adult)
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать' }))
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Скачать на сервер' })).getByRole('button', { name: 'Выбрать раздачу…' }))
+    const sheet = await screen.findByRole('dialog', { name: /Раздачи: Дюна/ })
+    expect(await within(sheet).findByText('Dune.1080p')).toBeInTheDocument()
+    expect(within(sheet).getAllByRole('listitem')).toHaveLength(1)
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Другое качество (2)' }))
+    const others = within(sheet).getByRole('list', { name: 'Другое качество' })
+    expect(within(others).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(others).getByText('SD')).toBeInTheDocument()
+  })
+
+  it('none in the quality asked: all are listed and a line says so', async () => {
+    await open(adult)
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать' }))
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Скачать на сервер' })).getByRole('button', { name: 'Выбрать раздачу…' }))
+    const sheet = await screen.findByRole('dialog', { name: /Раздачи: Дюна/ })
+    expect(await within(sheet).findByText('В качестве 1080p раздач нет, показаны остальные.')).toBeInTheDocument()
+    expect(within(sheet).getByText('Dune.2021.2160p.WEB-DL')).toBeInTheDocument()
   })
 
   it('«Закрепить» on a release row pins it with the title’s name and poster', async () => {
