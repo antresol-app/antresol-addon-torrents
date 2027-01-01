@@ -38,6 +38,7 @@ import (
 	"github.com/antresol-app/antresol-addon-torrents/internal/acquire"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/i18n"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata/tmdb"
+	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/release"
 	"github.com/antresol-app/antresol-addon-torrents/internal/httpx"
 	"github.com/antresol-app/antresol-addon-torrents/internal/indexer"
 	"github.com/antresol-app/antresol/addonkit"
@@ -608,6 +609,8 @@ func releaseRow(r *http.Request, resolution int, hdr bool, codec, source string,
 		parts = append(parts, "4K")
 	case resolution > 0:
 		parts = append(parts, strconv.Itoa(resolution)+"p")
+	case indexer.StandardDefinition(release.Info{Source: source, Codec: codec}):
+		parts = append(parts, "SD")
 	}
 	if hdr {
 		parts = append(parts, "HDR")

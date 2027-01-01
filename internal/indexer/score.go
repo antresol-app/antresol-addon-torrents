@@ -191,7 +191,7 @@ func Score(r Result, info release.Info, want Wanted, p Prefs) (int, []string) {
 	}
 	// a favourite studio wins clearly, but not with 0–1 seeders or below
 	// 720p (a low-quality source without a resolution counts as below)
-	if r.Seeders >= StartSources && (info.Resolution >= 720 || info.Resolution == 0 && !lowSource[info.Source]) {
+	if r.Seeders >= StartSources && (info.Resolution >= 720 || info.Resolution == 0 && !StandardDefinition(info)) {
 		if rank, name := favouriteStudio(r.Title, info, want.Studios); rank >= 0 {
 			score += studioBonus(rank)
 			reasons = append(reasons, fmt.Sprintf("любимая озвучка: %s", name))
@@ -257,6 +257,22 @@ func mergeSubs(name, page []string) []string {
 // lowSource: sources that are below 720p when a release names no
 // resolution (camrips are excluded before).
 var lowSource = map[string]bool{"DVDRip": true, "DVDScr": true, "TVRip": true, "SATRip": true, "VHSRip": true}
+
+// StandardDefinition: the release is below 720p though its name states no
+// resolution. A rip of a disc or of an HD source is one too: trackers write
+// 720p or 1080p in the name when it is that («BDRip-AVC» is 576 lines at most).
+// Not one in a newer codec: those rips (anime, mostly) are often HD and say
+// nothing.
+func StandardDefinition(info release.Info) bool {
+	if info.Resolution != 0 {
+		return false
+	}
+	switch info.Source {
+	case "BDRip", "HDRip":
+		return info.Codec == "" || info.Codec == "x264" || info.Codec == "XviD"
+	}
+	return lowSource[info.Source]
+}
 
 // studioBonus is the bonus of a favourite studio by its rank (0 = best):
 // for every studio of the list a favourite 720p voice-over beats an

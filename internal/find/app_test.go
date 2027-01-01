@@ -864,3 +864,11 @@ func TestApp_CancelNothing(t *testing.T) {
 type countAcq struct{ *appAcq }
 
 func (a *countAcq) CancelTitle(context.Context, string, int, int, string) (int, error) { return 0, nil }
+
+// A rip whose name states no resolution says SD in the apps' list.
+func TestReleaseRowSaysSD(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	if row := releaseRow(r, 0, false, "x264", "BDRip", true, nil, nil, nil, 0, 5, "T", "Show S01 BDRip-AVC", appRef{}); row.Label != "SD · x264" {
+		t.Fatalf("%q", row.Label)
+	}
+}

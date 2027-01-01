@@ -116,6 +116,7 @@ func (r ScoredRelease) MarshalJSON() ([]byte, error) {
 		SourceID    int64     `json:"sourceId"`
 		SourceName  string    `json:"sourceName"`
 		Resolution  int       `json:"resolution,omitempty"`
+		SD          bool      `json:"sd,omitempty"` // below 720p, though the name states no resolution
 		Source      string    `json:"source,omitempty"`
 		Codec       string    `json:"codec,omitempty"`
 		HDR         bool      `json:"hdr,omitempty"`
@@ -136,7 +137,7 @@ func (r ScoredRelease) MarshalJSON() ([]byte, error) {
 		Covers      *Covers   `json:"covers,omitempty"`
 	}{
 		r.Title, r.Details, r.Link, r.Magnet, r.InfoHash, r.Size, r.Seeders, r.Leechers, r.PublishDate,
-		r.DownloadVolumeFactor == 0, r.SourceID, r.SourceName, r.Info.Resolution, r.Info.Source, r.Info.Codec,
+		r.DownloadVolumeFactor == 0, r.SourceID, r.SourceName, r.Info.Resolution, StandardDefinition(r.Info), r.Info.Source, r.Info.Codec,
 		r.Info.HDR, r.Info.Audio, r.Info.Subs, r.Info.Studios, r.Info.Season, r.Info.Episode, r.Info.EpisodeEnd, r.Info.IsSeasonPack,
 		r.Score, r.Score == Excluded, r.Reasons, r.Direct, r.Lang, r.AudioFormat, r.FormatMismatch, r.Covers,
 	})

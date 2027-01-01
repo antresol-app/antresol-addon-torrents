@@ -306,6 +306,8 @@ export interface Release {
   sourceId: number
   sourceName: string
   resolution?: number
+  /** Below 720p, though the name states no resolution. */
+  sd?: boolean
   source?: string
   codec?: string
   hdr?: boolean

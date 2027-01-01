@@ -54,7 +54,7 @@ type State = { status: 'loading' } | { status: 'error'; message: string } | { st
 export const releaseLink = (r: Release) => r.link || r.magnet || ''
 
 function quality(r: Release): string {
-  if (!r.resolution) return ''
+  if (!r.resolution) return r.sd ? 'SD' : ''
   return r.resolution >= 2160 ? '4K' : `${r.resolution}p`
 }
 
