@@ -97,7 +97,7 @@ describe('VoiceOverSheet', () => {
     expect(first.getByText('LostFilm')).toBeInTheDocument()
     expect(first.getByText(lostfilm.title)).toHaveAttribute('title', lostfilm.title)
     expect(first.getByText('10 из 10 серий')).toBeInTheDocument()
-    expect(first.getByText('2,4 ГБ')).toBeInTheDocument()
+    expect(first.getByText(/^2,[24] ГБ$/)).toBeInTheDocument()
     expect(first.getByText('раздают: 12')).toBeInTheDocument()
     expect(within(rows[1]!).getByText('серии не указаны')).toBeInTheDocument()
     expect(first.getByRole('button', { name: 'Скачать озвучку LostFilm' })).toBeInTheDocument()

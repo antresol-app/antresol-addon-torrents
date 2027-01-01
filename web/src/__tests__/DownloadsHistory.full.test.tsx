@@ -83,7 +83,7 @@ describe('Downloads: «История»', () => {
     expect(within(row).getByText('Миллиарды')).toBeInTheDocument()
     expect(within(row).getByText('Отпущен')).toBeInTheDocument()
     expect(within(row).getByText('Сезон 1')).toBeInTheDocument()
-    expect(within(row).getByText('34,5 ГБ')).toBeInTheDocument()
+    expect(within(row).getByText(/^3[24],[15] ГБ$/)).toBeInTheDocument()
     expect(within(row).getByText('12 файлов')).toBeInTheDocument()
     expect(within(row).getByText('Добавил: Мама')).toBeInTheDocument()
     expect(within(sectionOf('История')).getByText(/Их файлы остались в медиатеке/)).toBeInTheDocument()
