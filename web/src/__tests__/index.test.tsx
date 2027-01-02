@@ -50,7 +50,7 @@ describe('registerAddon("torrents")', () => {
     expect(contributionsOf('torrents')?.strings?.en?.['follows.mine']).toBe('Following')
   })
 
-  it('registers the title page’s panels (the row’s «Следить», the pin), watch way, «Скачать» and the episode player', async () => {
+  it('registers the title page’s panels (the row’s «Следить», the pin’s offer), its actions and the episode player', async () => {
     await import('../index')
     const c = contributionsOf('torrents')
     // «Следить» is a button of the action row, the panel under it the other
@@ -58,29 +58,38 @@ describe('registerAddon("torrents")', () => {
       [true, false],
       [false, false],
     ])
-    expect(c?.itemActions?.map((a) => [a.label, a.icon, a.watchWay, a.admin])).toEqual([
-      ['watch.now', 'play', true, undefined],
-      ['download.title', 'download', undefined, undefined],
-      ['vo.find', 'speaker', undefined, undefined],
+    // `inMenu`: a row of the page's «…» menu (a newer core), not a round button
+    expect(c?.itemActions?.map((a) => [a.label, a.icon, a.watchWay, (a as { inMenu?: boolean }).inMenu, a.admin])).toEqual([
+      ['watch.now', 'play', true, undefined, undefined],
+      ['download.title', 'download', undefined, undefined, undefined],
+      ['rest.open', 'download', undefined, undefined, undefined],
+      ['vo.find', 'speaker', undefined, true, undefined],
+      ['pin.menu', 'bookmark', undefined, true, undefined],
     ])
-    expect(c?.itemActions?.map((a) => c?.strings?.ru?.[a.label])).toEqual(['Смотреть сейчас', 'Скачать', 'Найти озвучку'])
-    expect(c?.itemActions?.map((a) => c?.strings?.en?.[a.label])).toEqual(['Watch Now', 'Download', 'Find Voice-Over'])
+    expect(c?.itemActions?.map((a) => c?.strings?.ru?.[a.label])).toEqual(['Смотреть сейчас', 'Скачать', 'Скачать недостающее', 'Найти озвучку', 'Закреплённая раздача…'])
+    expect(c?.itemActions?.map((a) => c?.strings?.en?.[a.label])).toEqual(['Watch Now', 'Download', 'Download What’s Missing', 'Find Voice-Over', 'Pinned Torrent…'])
     expect(c?.episodeActions?.map((a) => [a.kinds, a.admin])).toEqual([[['pinned', 'torrent'], undefined]])
     // its kinds' names and places on the core's scale (library 0, online 20)
     const ea = c?.episodeActions?.[0]
     expect(ea?.order).toEqual({ pinned: 10, torrent: 30 })
     expect(Object.values(ea?.labels ?? {}).map((key) => c?.strings?.ru?.[key])).toEqual(['Закреплённая', 'Торрент'])
     expect(Object.values(ea?.labels ?? {}).map((key) => c?.strings?.en?.[key])).toEqual(['Pinned', 'Torrent'])
-    // offered only on a title off the library a profile may stream or download
+    // «Смотреть сейчас» and «Скачать»: a title off the library a profile may stream or download
     const title = { id: 0, kind: 'movie', tmdbId: 42, actions: { play: false, toDevice: false, watchNow: true, toServer: true } } as never
     const library = { id: 5, kind: 'movie', tmdbId: 42, actions: { play: true, toDevice: false, watchNow: true, toServer: true } } as never
     const kidTitle = { id: 0, kind: 'movie', tmdbId: 42, actions: { play: false, toDevice: false, watchNow: false, toServer: false } } as never
-    expect(c?.itemActions?.map((a) => [a.visible?.(title), a.visible?.(library), a.visible?.(kidTitle)])).toEqual([
-      [true, false, false],
-      [true, false, false],
-      // «Найти озвучку»: a library film or series only
-      [false, true, false],
-    ])
+    const series = { id: 6, kind: 'series', tmdbId: 77, actions: { play: true, toDevice: false, watchNow: false, toServer: false } } as never
+    const unmatched = { id: 7, kind: 'series', actions: { play: true, toDevice: false, watchNow: false, toServer: false } } as never
+    const album = { id: 8, kind: 'album', tmdbId: 5, actions: { play: true, toDevice: false, watchNow: false, toServer: false } } as never
+    const shownOn = (it: never) => c?.itemActions?.filter((a) => a.visible?.(it)).map((a) => a.label)
+    expect(shownOn(title)).toEqual(['watch.now', 'download.title', 'pin.menu'])
+    expect(shownOn(library)).toEqual(['vo.find', 'pin.menu'])
+    // «Скачать недостающее»: a library series known to TMDB
+    expect(shownOn(series)).toEqual(['rest.open', 'vo.find', 'pin.menu'])
+    expect(shownOn(unmatched)).toEqual(['vo.find'])
+    expect(shownOn(album)).toEqual([])
+    // the pin has no say in what the profile may stream (the core draws no action for a kid)
+    expect(shownOn(kidTitle)).toEqual(['pin.menu'])
   })
 
   it('registers «Найти озвучку» in the player’s track menu', async () => {

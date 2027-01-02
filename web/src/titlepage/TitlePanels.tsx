@@ -1,20 +1,20 @@
-// The addon's panel under the action row of an item's and a title's page
-// (itemPanels; on a title page `item.id` is 0 and `title` the TMDB title):
-// the household's pinned release, a stalled download's note, and on a
-// library series «Скачать недостающее…» (adults; the sheet tells what is
-// missing); «Докачивать новые» / «Скачать,
+// The addon's parts of an item's and a title's page (on a title page
+// `item.id` is 0 and `title` the TMDB title). «Докачивать новые» / «Скачать,
 // когда выйдет» (the follow from x/follow/by-tmdb) is FollowTile, a button
-// of the action row itself (`inRow`). Moved from the core's
-// ItemDetailFull.tsx. The core draws none of
-// it for a kid. The watch and download sheets of a title off the library
-// are the addon's item actions (WatchSheet, DownloadSheet).
+// of the action row itself (`inRow`). The panel under the row (itemPanels)
+// holds only what needs the viewer's attention: a newer version of the pinned
+// release, and a title's running download with why it stalls. The rest are
+// item actions: the watch and download sheets of a title off the library, a
+// library series' «Скачать недостающее» (the sheet tells what is missing) and
+// «Закреплённая раздача…». Moved from the core's ItemDetailFull.tsx. The core
+// draws none of it for a kid.
 import { Icon, ui, useUser, type ItemDetail, type TitleInfo } from '@antresol/addon-sdk'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { getPin } from '../api'
 import { useFollow } from '../follow/useFollow'
 import { useT, type Key } from '../i18n'
-import { PinnedRelease, usePinned } from '../pinned/PinnedRelease'
+import { PinnedSheet, PinOffer } from '../pinned/PinnedRelease'
 import { DownloadControl } from '../shared/DownloadControl'
 import { useTitleProgress } from '../shared/useTitleProgress'
 import { StalledNote } from '../StalledNote'
@@ -26,7 +26,7 @@ import styles from './TitlePanels.module.css'
 
 export { missingSeasons } from './DownloadSheet'
 
-const { Button, IconButton, SegmentedControl, Sheet, Toast } = ui
+const { IconButton, SegmentedControl, Sheet, Toast } = ui
 
 type TitleKind = 'series' | 'movie'
 
@@ -159,37 +159,6 @@ export function FollowButton({ kind, tmdbId }: { kind: TitleKind; tmdbId: number
   )
 }
 
-/** The pinned release of a title (none shown until the server answered). */
-export function PinnedPanel({ kind, tmdbId, name, poster }: { kind: TitleKind; tmdbId: number; name?: string; poster?: string }) {
-  const pinned = usePinned(kind, tmdbId)
-  if (!pinned.available) return null
-  return <PinnedRelease kind={kind} tmdbId={tmdbId} pin={pinned.pin} onChange={pinned.set} title={{ name, poster }} />
-}
-
-/**
- * «Скачать недостающее…» on a library series (adults, as «Скачать» off the
- * library): the sheet asks x/series/{id}/rest when it opens (never on a
- * page view) and says «Всё уже скачано» when nothing is missing («Остальное
- * уже качается» while the rest downloads); when the server cannot tell, the
- * old season Select over the seasons not on disk.
- */
-export function LibraryRest({ item, tmdbId }: { item: ItemDetail; tmdbId: number }) {
-  const t = useT()
-  const [sheet, setSheet] = useState(false)
-  return (
-    <div className={styles.acquire}>
-      <div>
-        <Button size="small" variant="secondary" icon="download" onClick={() => setSheet(true)}>
-          {t('rest.open')}
-        </Button>
-      </div>
-      {sheet && (
-        <DownloadSheet kind="series" tmdbId={tmdbId} title={item.title} poster={item.poster} backdrop={item.backdrop} onDisk={item.seasons} onClose={() => setSheet(false)} />
-      )}
-    </div>
-  )
-}
-
 /**
  * A running download of a title off the library: the round ring with its
  * menu («Выбрать другую раздачу…», «Отменить загрузку»), and why it makes
@@ -238,11 +207,13 @@ function TitleDownload({ kind, tmdbId, title }: { kind: TitleKind; tmdbId: numbe
   return (
     <>
       {state.kind !== 'idle' && (
-        <div>
-          <DownloadControl state={state} query={query} onPick={() => setPicking(true)} onReplace={() => setReplacing({})} onCancelled={progress.refresh} />
+        <div className={styles.panel}>
+          <div>
+            <DownloadControl state={state} query={query} onPick={() => setPicking(true)} onReplace={() => setReplacing({})} onCancelled={progress.refresh} />
+          </div>
+          {state.kind === 'active' && <StalledNote stalled={state.stalled} hint={state.hint} onReplace={() => setReplacing({})} />}
         </div>
       )}
-      {state.kind === 'active' && <StalledNote stalled={state.stalled} hint={state.hint} onReplace={() => setReplacing({})} />}
       {replacing && sheet({ replace: true, season: replacing.season })}
       {picking && !replacing && sheet({})}
     </>
@@ -261,21 +232,17 @@ export function FollowTile({ item, title }: { item: ItemDetail; title?: TitleInf
   return <FollowButton key={`${follow.kind}-${follow.tmdbId}`} kind={follow.kind} tmdbId={follow.tmdbId} />
 }
 
-/** The panel under the action row (itemPanels): what of it applies to this page. */
+/** The panel under the action row (itemPanels): what needs attention, else nothing. */
 export function TitlePanels({ item, title }: { item: ItemDetail; title?: TitleInfo }) {
   const user = useUser()
   if (!user || user.isKid) return null
   const pin = pinTarget(item, title)
-  const onTitle = item.id === 0 && Boolean(title)
-  // a library series: what is missing of it (adults, as «Скачать» off the library)
-  const libraryRest = item.id > 0 && item.kind === 'series' && (item.tmdbId ?? 0) > 0
-  if (!pin && !libraryRest) return null
+  if (!pin) return null
   return (
-    <div className={styles.panel}>
-      {libraryRest && <LibraryRest item={item} tmdbId={item.tmdbId!} />}
-      {onTitle && pin && title && <TitleDownload kind={pin.kind} tmdbId={pin.tmdbId} title={title} />}
-      {pin && <PinnedPanel key={`${pin.kind}-${pin.tmdbId}`} kind={pin.kind} tmdbId={pin.tmdbId} name={item.title} poster={item.poster} />}
-    </div>
+    <>
+      {item.id === 0 && title && <TitleDownload kind={pin.kind} tmdbId={pin.tmdbId} title={title} />}
+      <PinOffer key={`${pin.kind}-${pin.tmdbId}`} kind={pin.kind} tmdbId={pin.tmdbId} />
+    </>
   )
 }
 
@@ -305,4 +272,30 @@ export const watchFromTitle = (it: ItemDetail, close: () => void, offer?: WayOff
 /** «Скачать»'s run: the quality and release sheet. */
 export const openDownload = (it: ItemDetail, close: () => void) => (
   <DownloadSheet kind={kindOf(it)} tmdbId={it.tmdbId ?? 0} title={it.title} poster={it.poster} backdrop={it.backdrop} year={it.year} onClose={close} />
+)
+
+// --- the item actions of a title in the library or off it ---
+
+/**
+ * «Скачать недостающее» as a round button (adults, as «Скачать» off the
+ * library): a library series TMDB knows.
+ */
+export const restDownloadable = (it: ItemDetail) => it.id > 0 && it.kind === 'series' && (it.tmdbId ?? 0) > 0
+
+/**
+ * Its run: the sheet asks x/series/{id}/rest when it opens (never on a page
+ * view) and says «Всё уже скачано» when nothing is missing («Остальное уже
+ * качается» while the rest downloads); when the server cannot tell, the old
+ * season Select over the seasons not on disk.
+ */
+export const openRest = (it: ItemDetail, close: () => void) => (
+  <DownloadSheet kind="series" tmdbId={it.tmdbId ?? 0} title={it.title} poster={it.poster} backdrop={it.backdrop} onDisk={it.seasons} onClose={close} />
+)
+
+/** A title that may have a pinned release: a series or a movie TMDB knows. */
+export const pinnable = (it: ItemDetail) => (it.kind === 'series' || it.kind === 'movie') && (it.tmdbId ?? 0) > 0
+
+/** «Закреплённая раздача…»'s run. */
+export const openPinned = (it: ItemDetail, close: () => void) => (
+  <PinnedSheet kind={kindOf(it)} tmdbId={it.tmdbId ?? 0} title={{ name: it.title, poster: it.poster }} onClose={close} />
 )

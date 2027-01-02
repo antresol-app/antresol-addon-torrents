@@ -1,16 +1,20 @@
-// The addon's panel under the core page's action row (itemPanels): on a
-// title page (item id 0) «Следить» and the pinned release, no «Добавить
-// сезон…»; on a library series «Скачать недостающее…» for adults; the follow
-// state from x/follow/by-tmdb. Moved here from the tests of the
-// old page (ItemDetailFull, Follows.full's title cases).
+// The addon on the core's title and item page: «Следить» (itemPanels, a
+// button of the action row, its state from x/follow/by-tmdb); the panel under
+// the row, which holds only what needs attention (the offer of a newer pinned
+// release); the pinned release itself behind «Закреплённая раздача…» and, on
+// a library series, «Скачать недостающее» for adults (item actions). Moved
+// here from the tests of the old page (ItemDetailFull, Follows.full's title
+// cases).
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createElement } from 'react'
+import { MemoryRouter } from 'react-router'
 import { resetAddonsForTests } from '@antresol/test-registry'
 import { session } from '@antresol/test-core/state/session'
 import type { Pin } from '@antresol/test-addon/types'
-import { missingSeasons } from '../TitlePanels'
-import { admin, adult, json, kid, posts, registerTheAddon, renderAt, serve, signIn, X } from './page'
+import { missingSeasons, TitlePanels } from '../TitlePanels'
+import { admin, adult, findMenuAction, json, kid, posts, queryMenuAction, registerTheAddon, renderAt, serve, signIn, X } from './page'
 
 const show = {
   tmdbId: 77, kind: 'series', title: 'Дальний берег', year: 2024, poster: '/p77.jpg', backdrop: '', overview: '', inLibrary: false,
@@ -45,12 +49,70 @@ async function title(user: { id: number }, path: string, answer?: Parameters<typ
   return calls
 }
 
+const pinGet = (pin: Pin | null) => (url: string, m: string) => (url.includes(`${X}pinned/`) && m === 'GET' ? json({ pin }) : undefined)
+const offered = pinOf({ suggestion: { releaseTitle: 'Far.Shore.S01.2160p', episodes: 10, found: '2026-11-13T09:00:00Z' } })
+const OFFER = 'Нашлась новая версия раздачи — заменить?'
+
+describe('the pinned release of a title', () => {
+  it('is not on the page: «Закреплённая раздача…» opens it in a sheet', async () => {
+    await title(adult, '/title/series/77', pinGet(pinOf()))
+    const open = await findMenuAction('Закреплённая раздача…')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('region', { name: 'Закреплённая раздача' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Far.Shore.S01.1080p.WEB-DL')).not.toBeInTheDocument()
+    await userEvent.click(open)
+    const sheet = await screen.findByRole('dialog', { name: 'Закреплённая раздача' })
+    expect(await within(sheet).findByText('Far.Shore.S01.1080p.WEB-DL')).toBeInTheDocument()
+    expect(within(sheet).getByText('1080p')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Открепить' })).toBeInTheDocument()
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('a movie with nothing pinned: the sheet says so in one line', async () => {
+    await title(adult, '/title/movie/42')
+    await userEvent.click(await findMenuAction('Закреплённая раздача…'))
+    const sheet = await screen.findByRole('dialog', { name: 'Закреплённая раздача' })
+    expect(await within(sheet).findByText('Раздача не закреплена')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Добавить свою раздачу' })).toBeInTheDocument()
+  })
+
+  it('a newer version is offered on the page; «Заменить» takes it and the offer goes', async () => {
+    const calls = await title(adult, '/title/series/77', (url, m) =>
+      url.endsWith('/accept-suggestion') ? json({ pin: pinOf({ releaseTitle: 'Far.Shore.S01.2160p' }) }) : pinGet(offered)(url, m),
+    )
+    const banner = (await screen.findByText(OFFER)).closest('[role="status"]') as HTMLElement
+    expect(within(banner).getByText('Far.Shore.S01.2160p')).toBeInTheDocument()
+    await userEvent.click(within(banner).getByRole('button', { name: 'Заменить' }))
+    await waitFor(() => expect(screen.queryByText(OFFER)).not.toBeInTheDocument())
+    expect(posts(calls, `${X}pinned/series/77/accept-suggestion`)).toHaveLength(1)
+  })
+
+  it('«Не сейчас» hides the offer and asks nothing', async () => {
+    const calls = await title(adult, '/title/series/77', pinGet(offered))
+    await userEvent.click(await screen.findByRole('button', { name: 'Не сейчас' }))
+    expect(screen.queryByText(OFFER)).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.method !== 'GET' && c.url.startsWith(X) && !c.url.includes('releases'))).toEqual([])
+  })
+
+  it.each([
+    ['nothing pinned', null],
+    ['a pin with no newer version', pinOf()],
+  ])('the panel draws nothing at all: %s', async (_, pin) => {
+    const calls = serve(adult, pinGet(pin))
+    await signIn(adult)
+    const item = { ...libSeries, id: 0, tmdbId: 77, seasons: [] }
+    const { container } = render(createElement(MemoryRouter, null, createElement(TitlePanels, { item: item as never, title: show as never })))
+    await waitFor(() => expect(calls.some((c) => c.url.includes(`${X}acquire/progress`))).toBe(true))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
 describe('the title panel on a title page', () => {
-  it('«Следить» and the pinned release; no «Добавить сезон…»', async () => {
-    const calls = await title(adult, '/title/series/77', (url, m) => (url.endsWith(`${X}pinned/series/77`) && m === 'GET' ? json({ pin: pinOf() }) : undefined))
+  it('«Следить»; no «Добавить сезон…»', async () => {
+    const calls = await title(adult, '/title/series/77')
     expect(await screen.findByRole('button', { name: 'Докачивать новые', pressed: false })).toBeInTheDocument()
-    expect(await screen.findByRole('region', { name: 'Закреплённая раздача' })).toBeInTheDocument()
-    expect(screen.getByText('Far.Shore.S01.1080p.WEB-DL')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Добавить сезон…' })).not.toBeInTheDocument()
     // the follow comes from the addon, not from the title's answer
     expect(calls.some((c) => c.url === `${X}follow/by-tmdb?kind=series&tmdbId=77`)).toBe(true)
@@ -63,7 +125,7 @@ describe('the title panel on a title page', () => {
 
   it('a server that cannot follow (no TMDB, starting) shows no «Следить»', async () => {
     await title(adult, '/title/series/77', (url) => (url.includes(`${X}follow/by-tmdb`) ? json({ error: 'Расширение запускается' }, 503) : undefined))
-    await screen.findByRole('region', { name: 'Закреплённая раздача' })
+    await findMenuAction('Закреплённая раздача…')
     expect(screen.queryByRole('button', { name: /Докачивать новые/ })).not.toBeInTheDocument()
   })
 
@@ -128,12 +190,12 @@ describe('the title panel on a title page', () => {
     const calls = await title(kid, '/title/series/77')
     await new Promise((r) => setTimeout(r, 30))
     expect(screen.queryByRole('button', { name: /Докачивать новые/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Закреплённая раздача' })).not.toBeInTheDocument()
+    expect(await queryMenuAction('Закреплённая раздача…')).toBeNull()
     expect(calls.some((c) => c.url.startsWith(X))).toBe(false)
   })
 })
 
-describe('a library series: «Скачать недостающее…» (the old «Добавить сезон…» merged into it)', () => {
+describe('a library series: «Скачать недостающее» (the old «Добавить сезон…» merged into it)', () => {
   async function library(user: { id: number }, answer?: Parameters<typeof serve>[1], t: object = show) {
     const calls = serve(user, answer, { title: t, item: libSeries })
     await signIn(user)
@@ -147,7 +209,7 @@ describe('a library series: «Скачать недостающее…» (the ol
     const calls = await library(admin, (url, m) => (url.endsWith(`${X}acquire`) && m === 'POST' ? json({ infoHash: 'a'.repeat(40), fileIndex: 0, status: 'downloading' }) : undefined))
     // a library series: «Следить» too
     expect(await screen.findByRole('button', { name: 'Докачивать новые' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Скачать недостающее…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Скачать недостающее' }))
     const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
     // season 1 is on the server: only 2 (one season left: no «Все сезоны»)
     await userEvent.click(await within(sheet).findByRole('button', { name: /^Сезон: / }))
@@ -159,15 +221,38 @@ describe('a library series: «Скачать недостающее…» (the ol
 
   it('says so when every season is on the server', async () => {
     await library(admin, undefined, { ...show, seasons: [{ number: 1, episodes: 1 }] })
-    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее' }))
     expect(await screen.findByText('Все сезоны уже на сервере.')).toBeInTheDocument()
   })
 
   it('an adult who is not the admin gets it too', async () => {
     await library(adult)
     expect(await screen.findByRole('button', { name: 'Докачивать новые' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Скачать недостающее…' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Скачать недостающее' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Добавить сезон…' })).not.toBeInTheDocument()
+  })
+
+  it('the pinned release of a library series and of a library film is there too', async () => {
+    await library(adult, pinGet(pinOf()))
+    await userEvent.click(await findMenuAction('Закреплённая раздача…'))
+    expect(await screen.findByText('Far.Shore.S01.1080p.WEB-DL')).toBeInTheDocument()
+  })
+
+  it('a library film: «Закреплённая раздача…», no «Скачать недостающее»', async () => {
+    serve(adult, undefined, { item: { ...libSeries, kind: 'movie', tmdbId: 42, seasons: [] } })
+    await signIn(adult)
+    renderAt('/item/10')
+    await screen.findByRole('heading', { name: 'Дальний берег' })
+    expect(await findMenuAction('Закреплённая раздача…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Скачать недостающее' })).not.toBeInTheDocument()
+  })
+
+  it('a kid gets neither', async () => {
+    const calls = await library(kid)
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByRole('button', { name: 'Скачать недостающее' })).not.toBeInTheDocument()
+    expect(await queryMenuAction('Закреплённая раздача…')).toBeNull()
+    expect(calls.some((c) => c.url.startsWith(X))).toBe(false)
   })
 
   it('missingSeasons skips seasons with episodes on disk and specials', () => {

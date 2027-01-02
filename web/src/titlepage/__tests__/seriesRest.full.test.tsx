@@ -1,7 +1,7 @@
 // «Скачать» of a series over x/series/{id}/rest (layout A): the season list
 // with what is held, running and missing, «Всё недостающее» / «Выбрать
 // сезоны», the library's quality, one POST for all of it; the old sheet
-// when the server cannot tell. And «Скачать недостающее…» on a library
+// when the server cannot tell. And «Скачать недостающее» on a library
 // series (the old «Добавить сезон…» path merged into it).
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
@@ -404,7 +404,7 @@ describe('plurals', () => {
   })
 })
 
-describe('«Скачать недостающее…» on a library series', () => {
+describe('«Скачать недостающее» on a library series', () => {
   async function library(user: { id: number }, title: object = show) {
     const calls = serve(user, addon as never, { title, item: libSeries })
     await signIn(user)
@@ -415,7 +415,7 @@ describe('«Скачать недостающее…» on a library series', () 
 
   it('every adult gets it; the page asks nothing, the sheet asks when it opens', async () => {
     const calls = await library(adult)
-    const open = await screen.findByRole('button', { name: 'Скачать недостающее…' })
+    const open = await screen.findByRole('button', { name: 'Скачать недостающее' })
     await new Promise((r) => setTimeout(r, 20))
     expect(restGets(calls)).toEqual([])
     await userEvent.click(open)
@@ -435,7 +435,7 @@ describe('«Скачать недостающее…» on a library series', () 
     const calls = serve(adult, addon as never, { title: show, item: libWithTwo })
     await signIn(adult)
     renderAt('/item/10')
-    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее' }))
     const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
     await userEvent.click(await within(sheet).findByRole('radio', { name: 'Выбрать сезоны' }))
     await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Сезон 3' }))
@@ -450,7 +450,7 @@ describe('«Скачать недостающее…» on a library series', () 
   ] as const)('nothing left to choose, %s: the button says %s', async (_, seriesRest, button) => {
     rest = seriesRest
     await library(admin)
-    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее' }))
     const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
     expect(await within(sheet).findByRole('button', { name: button })).toBeDisabled()
   })
@@ -458,7 +458,7 @@ describe('«Скачать недостающее…» on a library series', () 
   it('503 «unavailable»: the old season Select over the seasons not on the server', async () => {
     rest = json({ error: 'Каталог сериалов сейчас недоступен', code: 'unavailable' }, 503)
     const calls = await library(adult)
-    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее' }))
     const sheet = await screen.findByRole('dialog', { name: 'Скачать на сервер' })
     await userEvent.click(await within(sheet).findByRole('button', { name: /^Сезон: / }))
     // season 1 is on the server
@@ -471,14 +471,14 @@ describe('«Скачать недостающее…» on a library series', () 
   it('a 500 in the fallback with every season on the server: says so', async () => {
     rest = json({ error: 'Не получилось' }, 500)
     await library(adult, { ...show, seasons: [{ number: 1, episodes: 1 }] })
-    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее…' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Скачать недостающее' }))
     expect(await screen.findByText('Все сезоны уже на сервере.')).toBeInTheDocument()
   })
 
   it('a kid gets nothing and asks nothing', async () => {
     const calls = await library(kid)
     await new Promise((r) => setTimeout(r, 30))
-    expect(screen.queryByRole('button', { name: 'Скачать недостающее…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Скачать недостающее' })).not.toBeInTheDocument()
     expect(restGets(calls)).toEqual([])
   })
 })

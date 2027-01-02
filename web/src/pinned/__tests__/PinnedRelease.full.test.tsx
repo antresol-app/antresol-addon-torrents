@@ -1,11 +1,11 @@
-// The pinned release card: what is pinned, why a refresh kept it, the offer
-// of a newer version («Заменить» / «Не сейчас»), «Обновить сейчас»,
-// «Открепить» and «Добавить свою раздачу».
+// The pinned release's sheet: what is pinned, why a refresh kept it,
+// «Обновить сейчас», «Открепить» and «Добавить свою раздачу»; and the page's
+// offer of a newer version («Заменить» / «Не сейчас»).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Pin } from '@antresol/test-addon/types'
-import { PinnedRelease } from '../PinnedRelease'
+import { PinnedSheet, PinOffer } from '../PinnedRelease'
 
 const json = (b: unknown, status = 200) => new Response(b === undefined ? null : JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
 const pinOf = (over: Partial<Pin> = {}): Pin => ({
@@ -28,80 +28,95 @@ function stub(answer: (url: string, method: string) => Response | undefined) {
   return calls
 }
 
-describe('PinnedRelease', () => {
+const PINNED = '/api/addons/torrents/x/pinned'
+/** GET answers `pin`; the rest is `answer`. */
+const serving = (pin: Pin | null, answer: (url: string, method: string) => Response | undefined = () => undefined) =>
+  stub((url, method) => (method === 'GET' ? json({ pin }) : answer(url, method)))
+const writes = (calls: Call[]) => calls.filter((c) => c.method !== 'GET')
+
+async function openSheet(kind: 'series' | 'movie' = 'series', tmdbId = 77, title?: { name: string }) {
+  render(<PinnedSheet kind={kind} tmdbId={tmdbId} title={title} onClose={() => {}} />)
+  const sheet = await screen.findByRole('dialog', { name: 'Закреплённая раздача' })
+  await within(sheet).findByRole('button', { name: 'Добавить свою раздачу' })
+  return sheet
+}
+
+describe('the pinned release', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('shows the release, its quality, episodes and the refresh’s problem', () => {
-    render(<PinnedRelease kind="series" tmdbId={77} pin={pinOf({ lastError: 'В обновлённой раздаче нет части серий — оставлена прежняя' })} onChange={() => {}} />)
-    const card = screen.getByRole('region', { name: 'Закреплённая раздача' })
-    expect(within(card).getByText('Far.Shore.S01.1080p')).toBeInTheDocument()
-    expect(within(card).getByText('1080p')).toBeInTheDocument()
-    expect(within(card).getByText('8 серий')).toBeInTheDocument()
-    expect(within(card).getByText(/^Проверено /)).toBeInTheDocument()
-    expect(within(card).getByRole('alert')).toHaveTextContent('нет части серий')
+  it('shows the release, its quality, episodes and the refresh’s problem', async () => {
+    serving(pinOf({ lastError: 'В обновлённой раздаче нет части серий — оставлена прежняя' }))
+    const sheet = await openSheet()
+    expect(within(sheet).getByText('Far.Shore.S01.1080p')).toBeInTheDocument()
+    expect(within(sheet).getByText('1080p')).toBeInTheDocument()
+    expect(within(sheet).getByText('8 серий')).toBeInTheDocument()
+    expect(within(sheet).getByText(/^Проверено /)).toBeInTheDocument()
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('нет части серий')
   })
 
-  it('the suggestion banner: «Заменить» accepts it and the card takes the new pin', async () => {
+  it('a server that cannot answer: the failure, no buttons', async () => {
+    stub(() => json({ error: 'Расширение запускается' }, 503))
+    render(<PinnedSheet kind="series" tmdbId={77} onClose={() => {}} />)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Добавить свою раздачу' })).not.toBeInTheDocument()
+  })
+
+  it('the offer on the page: «Заменить» accepts it and the offer goes', async () => {
     const accepted = pinOf({ releaseTitle: 'Far.Shore.S01.2160p', quality: '2160p' })
-    const calls = stub((url, method) => (method === 'POST' && url.endsWith('/api/addons/torrents/x/pinned/series/77/accept-suggestion') ? json({ pin: accepted }) : undefined))
-    const onChange = vi.fn()
-    render(
-      <PinnedRelease
-        kind="series"
-        tmdbId={77}
-        pin={pinOf({ suggestion: { releaseTitle: 'Far.Shore.S01.2160p', episodes: 10, found: '2026-11-13T09:00:00Z' } })}
-        onChange={onChange}
-      />,
+    const calls = serving(pinOf({ suggestion: { releaseTitle: 'Far.Shore.S01.2160p', episodes: 10, found: '2026-11-13T09:00:00Z' } }), (url) =>
+      url === `${PINNED}/series/77/accept-suggestion` ? json({ pin: accepted }) : undefined,
     )
-    const banner = screen.getByText('Нашлась новая версия раздачи — заменить?').closest('[role="status"]') as HTMLElement
+    render(<PinOffer kind="series" tmdbId={77} />)
+    const banner = (await screen.findByText('Нашлась новая версия раздачи — заменить?')).closest('[role="status"]') as HTMLElement
     expect(within(banner).getByText('Far.Shore.S01.2160p')).toBeInTheDocument()
     await userEvent.click(within(banner).getByRole('button', { name: 'Заменить' }))
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith(accepted))
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual(['/api/addons/torrents/x/pinned/series/77/accept-suggestion'])
+    await waitFor(() => expect(screen.queryByText('Нашлась новая версия раздачи — заменить?')).not.toBeInTheDocument())
+    expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toEqual([`POST ${PINNED}/series/77/accept-suggestion`])
   })
 
-  it('«Не сейчас» hides the offer and asks nothing', async () => {
-    const calls = stub(() => undefined)
-    render(<PinnedRelease kind="series" tmdbId={77} pin={pinOf({ suggestion: { releaseTitle: 'New', episodes: 10, found: '2026-11-13T09:00:00Z' } })} onChange={() => {}} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Не сейчас' }))
-    expect(screen.queryByText('Нашлась новая версия раздачи — заменить?')).not.toBeInTheDocument()
-    expect(calls).toEqual([])
+  it('a refused «Заменить» says why, beside the offer', async () => {
+    serving(pinOf({ suggestion: { releaseTitle: 'New', episodes: 10, found: '2026-11-13T09:00:00Z' } }), () => json({ error: 'Раздача пропала' }, 409))
+    render(<PinOffer kind="series" tmdbId={77} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Заменить' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Раздача пропала')
+    expect(screen.getByRole('button', { name: 'Заменить' })).toBeEnabled()
   })
 
   it('«Обновить сейчас» and «Открепить»', async () => {
-    const calls = stub((url, method) => {
+    const calls = serving(pinOf(), (url, method) => {
       if (url.endsWith('/refresh')) return json({ pin: pinOf(), changed: false })
       if (method === 'DELETE') return new Response(null, { status: 204 })
       return undefined
     })
-    const onChange = vi.fn()
-    render(<PinnedRelease kind="series" tmdbId={77} pin={pinOf()} onChange={onChange} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Обновить сейчас' }))
-    expect(await screen.findByText('Изменений нет')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Открепить' }))
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(null))
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['POST /api/addons/torrents/x/pinned/series/77/refresh', 'DELETE /api/addons/torrents/x/pinned/series/77'])
+    const sheet = await openSheet()
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Обновить сейчас' }))
+    expect(await within(sheet).findByText('Изменений нет')).toBeInTheDocument()
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Открепить' }))
+    expect(await within(sheet).findByText('Раздача не закреплена')).toBeInTheDocument()
+    expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toEqual([`POST ${PINNED}/series/77/refresh`, `DELETE ${PINNED}/series/77`])
   })
 
-  it('an own torrent is never refreshed: no «Обновить сейчас»', () => {
-    render(<PinnedRelease kind="movie" tmdbId={42} pin={pinOf({ sourceId: '', link: 'magnet:?xt=urn:btih:aa', episodes: 0 })} onChange={() => {}} />)
-    expect(screen.queryByRole('button', { name: 'Обновить сейчас' })).not.toBeInTheDocument()
-    expect(screen.getByText('Своя раздача')).toBeInTheDocument()
+  it('an own torrent is never refreshed: no «Обновить сейчас»', async () => {
+    serving(pinOf({ sourceId: '', link: 'magnet:?xt=urn:btih:aa', episodes: 0 }))
+    const sheet = await openSheet('movie', 42)
+    expect(within(sheet).queryByRole('button', { name: 'Обновить сейчас' })).not.toBeInTheDocument()
+    expect(within(sheet).getByText('Своя раздача')).toBeInTheDocument()
   })
 
   it('«Добавить свою раздачу»: a magnet as JSON, a .torrent file as base64 in JSON', async () => {
     const own = pinOf({ sourceId: '', releaseTitle: 'Mine' })
-    const calls = stub((url) => (url.endsWith('/own') ? json({ pin: own }) : undefined))
-    const onChange = vi.fn()
-    render(<PinnedRelease kind="series" tmdbId={77} pin={null} onChange={onChange} title={{ name: 'Дальний берег' }} />)
-    expect(screen.getByText(/Раздача не закреплена/)).toBeInTheDocument()
+    const calls = serving(null, (url) => (url.endsWith('/own') ? json({ pin: own }) : undefined))
+    await openSheet('series', 77, { name: 'Дальний берег' })
+    expect(screen.getByText('Раздача не закреплена')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Добавить свою раздачу' }))
     let sheet = await screen.findByRole('dialog', { name: 'Своя раздача' })
     expect(within(sheet).getByRole('button', { name: 'Закрепить' })).toBeDisabled()
     await userEvent.type(within(sheet).getByLabelText('Magnet или ссылка на раздачу'), 'magnet:?xt=urn:btih:bb')
     await userEvent.click(within(sheet).getByRole('button', { name: 'Закрепить' }))
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith(own))
-    expect(calls[0]).toMatchObject({ method: 'POST', url: '/api/addons/torrents/x/pinned/series/77/own', body: { input: 'magnet:?xt=urn:btih:bb', name: 'Дальний берег' } })
+    // back in the pin's sheet, which shows the new pin
+    expect(await screen.findByText('Mine')).toBeInTheDocument()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(writes(calls)[0]).toMatchObject({ method: 'POST', url: '/api/addons/torrents/x/pinned/series/77/own', body: { input: 'magnet:?xt=urn:btih:bb', name: 'Дальний берег' } })
 
     await userEvent.click(screen.getByRole('button', { name: 'Добавить свою раздачу' }))
     sheet = await screen.findByRole('dialog', { name: 'Своя раздача' })
@@ -109,21 +124,21 @@ describe('PinnedRelease', () => {
     await userEvent.upload(within(sheet).getByTestId('own-torrent-file'), file)
     expect(within(sheet).getByText('Файл: show.torrent')).toBeInTheDocument()
     await userEvent.click(within(sheet).getByRole('button', { name: 'Закрепить' }))
-    await waitFor(() => expect(calls).toHaveLength(2))
+    await waitFor(() => expect(writes(calls)).toHaveLength(2))
     // the proxy takes JSON only: the file's bytes as base64, with the title's name
-    expect(calls[1]).toMatchObject({ method: 'POST', url: '/api/addons/torrents/x/pinned/series/77/own', body: { file: btoa('d8:announce'), name: 'Дальний берег' } })
+    expect(writes(calls)[1]).toMatchObject({ method: 'POST', url: '/api/addons/torrents/x/pinned/series/77/own', body: { file: btoa('d8:announce'), name: 'Дальний берег' } })
   })
 
   it('a .torrent file over 8 MiB is refused before anything is sent', async () => {
-    const calls = stub(() => undefined)
-    render(<PinnedRelease kind="series" tmdbId={77} pin={null} onChange={() => {}} />)
+    const calls = serving(null)
+    await openSheet()
     await userEvent.click(screen.getByRole('button', { name: 'Добавить свою раздачу' }))
     const sheet = await screen.findByRole('dialog', { name: 'Своя раздача' })
     const big = new File([new Uint8Array((8 << 20) + 1)], 'big.torrent', { type: 'application/x-bittorrent' })
     await userEvent.upload(within(sheet).getByTestId('own-torrent-file'), big)
     expect(within(sheet).getByRole('alert')).toHaveTextContent('Торрент-файл слишком большой')
     expect(within(sheet).getByRole('button', { name: 'Закрепить' })).toBeDisabled()
-    expect(calls).toEqual([])
+    expect(writes(calls)).toEqual([])
   })
 
   it('pinOwn refuses a file over 8 MiB itself, without reading or sending it', async () => {

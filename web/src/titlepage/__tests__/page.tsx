@@ -1,8 +1,9 @@
 // Test helpers (no cases): the core's item and title page with the addon
 // registered (its itemPanels, itemActions and episodeActions draw into it),
 // and a fake server for the core's and the addon's routes.
-import { render } from '@testing-library/react'
-import { vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { ItemDetail } from '@antresol/test-core/pages/ItemDetail'
 import { registerAddon } from '@antresol/test-registry'
@@ -72,6 +73,28 @@ const Where = () => {
       {l.search}
     </output>
   )
+}
+
+/**
+ * An `inMenu` action of the page: a row of «Ещё» on a core that knows the
+ * flag, a round button on an older one (minCore may still be such a core).
+ * Opens the menu when it is there; null when the page does not offer it.
+ */
+export async function queryMenuAction(name: string) {
+  const round = screen.queryByRole('button', { name })
+  if (round) return round
+  const more = screen.queryByRole('button', { name: 'Ещё' })
+  if (!more) return null
+  await userEvent.click(more)
+  return screen.queryByRole('menuitem', { name })
+}
+
+/** queryMenuAction once the page has drawn the action or its menu. */
+export async function findMenuAction(name: string) {
+  await waitFor(() => expect(screen.queryByRole('button', { name }) ?? screen.queryByRole('button', { name: 'Ещё' })).not.toBeNull())
+  const found = await queryMenuAction(name)
+  expect(found, name).not.toBeNull()
+  return found!
 }
 
 export function renderAt(path: string) {

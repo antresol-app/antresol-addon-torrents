@@ -18,7 +18,18 @@ import { Downloads } from './pages/Downloads'
 import { Settings } from './pages/Settings'
 import { Sources } from './pages/Sources'
 import { SeedingStats } from './stats/SeedingStats'
-import { downloadable, FollowTile, openDownload, TitlePanels, watchableOffLibrary, watchFromTitle } from './titlepage/TitlePanels'
+import {
+  downloadable,
+  FollowTile,
+  openDownload,
+  openPinned,
+  openRest,
+  pinnable,
+  restDownloadable,
+  TitlePanels,
+  watchableOffLibrary,
+  watchFromTitle,
+} from './titlepage/TitlePanels'
 import { flat, type Key } from './strings'
 import { PlayerActions } from './watch/StatsAction'
 import { useWatchProgress } from './watch/useWatchProgress'
@@ -49,6 +60,12 @@ const downloadsBadge = {
 // ignores it and never hands an offer; a constant, so that an older SDK's
 // types take it)
 const watchWay = { label: k('watch.now'), icon: 'play' as const, watchWay: true as const, offerWay: 'watch', visible: watchableOffLibrary, run: watchFromTitle }
+
+// `inMenu`: a row of the page's «…» menu, not a round button (a newer core;
+// an older one ignores it and draws the button; constants, as above, so that
+// an older SDK's types take them). «Найти озвучку»: a library film or series
+const voiceOver = { label: k('vo.find'), icon: 'speaker' as const, inMenu: true as const, visible: libraryVideo, run: openVoiceOverSheet }
+const pinnedRelease = { label: k('pin.menu'), icon: 'bookmark' as const, inMenu: true as const, visible: pinnable, run: openPinned }
 
 registerAddon(ID, {
   routes: [
@@ -90,15 +107,18 @@ registerAddon(ID, {
   requestActions: [{ element: RequestReleaseSheet }],
   statsBlocks: [{ element: SeedingStats, admin: true }],
   // «Следить» is a round button of the action row (a tile on a phone); under
-  // the row of an item's and a title's page: the pinned release, «Добавить сезон…»
+  // the row of an item's and a title's page: only what needs attention
   itemPanels: [{ element: FollowTile, inRow: true }, { element: TitlePanels }],
   // a title off the library: «Смотреть сейчас» among the core's «Смотреть ▾»
-  // ways and the round «Скачать»; each run returns its sheet
+  // ways and the round «Скачать»; a library series: the round «Скачать
+  // недостающее»; in the «…» menu, the voice-over search and the pinned
+  // release; each run returns its sheet
   itemActions: [
     watchWay,
     { label: k('download.title'), icon: 'download', visible: downloadable, run: openDownload },
-    // a library film or series: the voice-over search of the sources
-    { label: k('vo.find'), icon: 'speaker', visible: libraryVideo, run: openVoiceOverSheet },
+    { label: k('rest.open'), icon: 'download', visible: restDownloadable, run: openRest },
+    voiceOver,
+    pinnedRelease,
   ],
   // the player's audio menu: the same search for what plays (never online playback)
   playerTrackActions: [
