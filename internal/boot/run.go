@@ -184,7 +184,7 @@ func Build(ctx context.Context, b Booted, c Conf, client *addonkit.Client, info 
 
 		TorrentsDir: c.DownloadDir, MoviesDir: roots.Movies, SeriesDir: roots.Series, MusicDir: roots.Music,
 		EbooksDir: roots.Ebooks, AudiobooksDir: roots.Audiobooks, ComicsDir: roots.Comics,
-		MusicBrainz: mbCat, OpenLibrary: olCat, Wikidata: wdCat, Images: coreadapt.Images{C: client},
+		MusicBrainz: mbCat, OpenLibrary: olCat, Wikidata: wdCat, Images: coreadapt.Images{C: client}, Catalogs: sources,
 		StreamCacheBytes: cache,
 		LibraryFolders:   libraryFolders(info),
 		// asked again before a release deletes anything: a folder the core

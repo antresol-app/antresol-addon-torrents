@@ -27,6 +27,18 @@ var (
 // of it is not sent there again (see AsBackup).
 const solverFailFresh = 2 * time.Minute
 
+// SolverClock hears how a request gets on with FlareSolverr: Waiting when
+// it starts to wait for the one slot, Started when its solve begins. A
+// search counts a source's time by it (WithSolverClock).
+type SolverClock struct{ Waiting, Started func() }
+
+type clockKey struct{}
+
+// WithSolverClock makes the solves of ctx's requests report to c.
+func WithSolverClock(ctx context.Context, c SolverClock) context.Context {
+	return context.WithValue(ctx, clockKey{}, c)
+}
+
 type backupKey struct{}
 
 // AsBackup marks a request as the backup way into a site asked after the

@@ -44,7 +44,7 @@ describe('an offer of the app', () => {
     )
     await signIn(adult)
     renderAt('/title/movie/42')
-    await userEvent.click(await screen.findByRole('button', { name: /^Смотреть.*1080p/ }, { timeout: 3000 }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Смотреть' }, { timeout: 3000 }))
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/play/input/in-1'))
     expect(posts(calls, `${X}app/run`)).toEqual([{ way: 'watch', kind: 'movie', tmdbId: 42, ref: 'R' }])
     expect(posts(calls, `${X}acquire`)).toEqual([])

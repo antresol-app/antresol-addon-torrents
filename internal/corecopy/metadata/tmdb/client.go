@@ -5,6 +5,7 @@ package tmdb
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -133,6 +134,7 @@ type Result struct {
 }
 
 type Person struct {
+	ID        int    `json:"id,omitempty"` // TMDB person id (0: not known)
 	Name      string `json:"name"`
 	Character string `json:"character,omitempty"`
 	Profile   string `json:"profile,omitempty"` // TMDB path
@@ -473,13 +475,20 @@ type rawDetails struct {
 			Rating  string `json:"rating"`
 		} `json:"results"`
 	} `json:"content_ratings"`
+	// a movie's cast; a series' is AggregateCredits
 	Credits struct {
 		Cast []struct {
+			ID        int    `json:"id"`
 			Name      string `json:"name"`
 			Character string `json:"character"`
 			Profile   string `json:"profile_path"`
 		} `json:"cast"`
 	} `json:"credits"`
+	// a series' cast over all its seasons («credits» of a series is only the
+	// latest season's regulars)
+	AggregateCredits struct {
+		Cast []seriesActor `json:"cast"`
+	} `json:"aggregate_credits"`
 	Seasons []struct {
 		Number   int `json:"season_number"`
 		Episodes int `json:"episode_count"`
@@ -501,13 +510,76 @@ type rawImage struct {
 	Lang string `json:"iso_639_1"`
 }
 
-const maxCast = 15
+// seriesActor is one of aggregate_credits: Order is the billing order,
+// Episodes those the actor is in, over every role.
+type seriesActor struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Profile  string `json:"profile_path"`
+	Order    int    `json:"order"`
+	Episodes int    `json:"total_episode_count"`
+	Roles    []struct {
+		Character string `json:"character"`
+		Episodes  int    `json:"episode_count"`
+	} `json:"roles"`
+}
+
+const (
+	maxCast = 30
+	// guestOrder: in a series' aggregate_credits the regulars are billed
+	// below it, the guests from it up.
+	guestOrder = 500
+)
+
+// creditsPart is the append_to_response part with a title's cast.
+func creditsPart(kind string) string {
+	if kind == "tv" {
+		return "aggregate_credits"
+	}
+	return "credits"
+}
+
+// castOf is the leading cast of a title: a movie's as billed; a series'
+// regulars as billed, then the guests seen in the most episodes, each in the
+// role they played most.
+func castOf(kind string, r rawDetails) []Person {
+	var out []Person
+	if kind != "tv" {
+		for _, p := range r.Credits.Cast[:min(len(r.Credits.Cast), maxCast)] {
+			out = append(out, Person{ID: p.ID, Name: p.Name, Character: p.Character, Profile: p.Profile})
+		}
+		return out
+	}
+	all := slices.Clone(r.AggregateCredits.Cast)
+	slices.SortStableFunc(all, func(a, b seriesActor) int {
+		ag, bg := a.Order >= guestOrder, b.Order >= guestOrder
+		switch {
+		case ag && !bg:
+			return 1
+		case bg && !ag:
+			return -1
+		case ag:
+			return cmp.Or(cmp.Compare(b.Episodes, a.Episodes), cmp.Compare(a.Order, b.Order))
+		}
+		return cmp.Compare(a.Order, b.Order)
+	})
+	for _, p := range all[:min(len(all), maxCast)] {
+		person, most := Person{ID: p.ID, Name: p.Name, Profile: p.Profile}, -1
+		for _, role := range p.Roles {
+			if role.Episodes > most {
+				person.Character, most = role.Character, role.Episodes
+			}
+		}
+		out = append(out, person)
+	}
+	return out
+}
 
 func (c *Client) details(ctx context.Context, kind string, id int) (Details, error) {
 	lng := c.language(ctx)
 	v := url.Values{
 		"language":               {lng},
-		"append_to_response":     {"alternative_titles,translations,release_dates,content_ratings,credits,images,external_ids,keywords"},
+		"append_to_response":     {"alternative_titles,translations,release_dates,content_ratings," + creditsPart(kind) + ",images,external_ids,keywords"},
 		"include_image_language": {imageLanguages(lng)},
 	}
 	var r rawDetails
@@ -555,12 +627,7 @@ func (c *Client) details(ctx context.Context, kind string, id int) (Details, err
 	for _, t := range r.Translations.Translations {
 		add(first(t.Data.Title, t.Data.Name))
 	}
-	for i, p := range r.Credits.Cast {
-		if i >= maxCast {
-			break
-		}
-		d.Cast = append(d.Cast, Person{Name: p.Name, Character: p.Character, Profile: p.Profile})
-	}
+	d.Cast = castOf(kind, r)
 	d.Logo, d.LogoLang = pickLogo(r, lng)
 	d.Rating = pickRating(r)
 	d.Adult = r.Adult
@@ -695,6 +762,17 @@ func (c *Client) Season(ctx context.Context, tvID, n int) (SeasonDetails, error)
 		s.Episodes = append(s.Episodes, Episode{Number: e.Number, Name: e.Name, Overview: e.Overview, Still: e.Still, AirDate: e.AirDate, Runtime: e.Runtime})
 	}
 	return s, nil
+}
+
+// PersonIMDbID is a person's IMDb id ("nm0000123"; "" = TMDB knows none).
+func (c *Client) PersonIMDbID(ctx context.Context, id int) (string, error) {
+	var r struct {
+		IMDbID string `json:"imdb_id"`
+	}
+	if err := c.get(ctx, fmt.Sprintf("/person/%d/external_ids", id), nil, &r); err != nil {
+		return "", err
+	}
+	return r.IMDbID, nil
 }
 
 // ImageURL builds a full image URL for a TMDB path at the given size ("w500").

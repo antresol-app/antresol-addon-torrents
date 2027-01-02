@@ -50,6 +50,8 @@ type Episode struct {
 	Number        int
 	Name, AirDate string // AirDate: YYYY-MM-DD or ""
 	Still         string // TMDB still_path ("/abc.jpg") or "": the episode's own picture
+	Overview      string // in the metadata language ("" = none)
+	Runtime       int    // minutes (0 = unknown)
 }
 
 // Source is a place where an episode can be watched or fetched.

@@ -6,6 +6,9 @@ package find
 // добавить» (acquire.DiscoverMedia), each a card with «Добавить»: its step
 // lists the server's pick and the releases (a card of books and audiobooks
 // at once asks which of the two first), its run is the web's «На сервер».
+// The last card of books is the query itself: what no catalog knows can
+// still be looked for in the sources. It has no detail: the apps draw one on
+// an empty cover as the author.
 // The card's ref carries all the add needs, so every call stands alone.
 //
 // kind is one value or several separated by commas (video, music, book,
@@ -142,6 +145,10 @@ func (h *appHandlers) mediaCards(r *http.Request, kinds []string) ([]appCard, er
 			card.LibraryItemID, card.LibraryKind = *c.LibraryItemID, libraryKind(c.Kind)
 		}
 		out = append(out, card)
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" && kinds[0] != acquire.KindMusic {
+		ref := mediaRef{K: refCard, Ks: kinds, T: q}.trimmed()
+		out = append(out, appCard{Ref: ref.encode(), Way: wayKeep, Label: tr(r, "Искать в источниках"), Title: ref.T, Art: artOf(kinds[0])})
 	}
 	return out, nil
 }

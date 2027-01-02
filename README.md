@@ -71,7 +71,9 @@ request carries your password.
 How the addon uses it: one request goes to FlareSolverr at a time. A search
 that gives up does not cancel a request FlareSolverr already has: the next
 request waits for it (and gives up with its own search if that takes too
-long), and what the request solved is kept for the next search. When
+long), and what the request solved is kept for the next search. In a release
+list that fills as sources answer, a source that waits its turn has its time
+counted from when the turn comes, up to 45 seconds. When
 FlareSolverr fails on a site (it does not answer, takes too long, does not
 get through the challenge), that source is paused for 30 minutes, twice as
 long after each failure in a row up to 6 hours. The pause holds only the
@@ -94,7 +96,8 @@ field falls back to the next one.
 ## Everyday use
 
 - **Search → Find and Add**: find a title that is not in the library yet and
-  pick a release.
+  pick a release. A book search also asks your OPDS catalogues; in the apps
+  its last card searches the sources for the words as you typed them.
 - A title's page: download a season or the film, or follow a series so new
   episodes come by themselves.
 - **Download settings**: the quality to look for, and FlareSolverr.

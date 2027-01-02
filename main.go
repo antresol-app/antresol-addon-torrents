@@ -269,6 +269,7 @@ func main() {
 				PinnedLink:  ad.PinnedLink,
 				Watch:       wd.Watch,
 				WatchError:  watch.WriteError,
+				Cover:       svc.Sources.CatalogCover,
 			}
 			find.RegisterApp(routes, appDeps)
 			// what «Смотреть сейчас» can play of a title, asked by the apps

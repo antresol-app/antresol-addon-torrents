@@ -257,6 +257,15 @@ func Settling(ctx context.Context) bool {
 	return ok
 }
 
+const (
+	// searchPatience: a person's search that is not streamed (a step of an
+	// app, «Смотреть сейчас») goes on after it with what has answered.
+	searchPatience = 20 * time.Second
+	// solverSearchTimeout: the most a source that waits for FlareSolverr
+	// gets in a search a person watches (see solverTime).
+	solverSearchTimeout = 45 * time.Second
+)
+
 // found is one source's answer to a search (done: it answered).
 type found struct {
 	src     Source
@@ -331,14 +340,16 @@ func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, 
 
 	progress, _ := ctx.Value(progressKey{}).(func(Progress))
 	settle, settling := ctx.Value(settleKey{}).(settleOpts)
-	// srcCtx is what the sources run under: a settling search cancels it
-	// to drop the slow ones
+	// hurried: a person waits for the whole answer at once (not streamed)
+	hurried := progress == nil && !IsBackground(ctx)
+	// srcCtx is what the sources run under: a search that does not wait for
+	// them all cancels it to drop the slow ones
 	srcCtx, cancelSources := ctx, func() {}
-	if settling {
+	if settling || hurried {
 		srcCtx, cancelSources = context.WithCancel(ctx)
 	}
 	defer cancelSources()
-	var mu sync.Mutex // out, left and settled
+	var mu sync.Mutex // out, left, partial and settled
 	settled := false  // the search returned without the pending sources: they write nothing
 	out := make([]found, len(sources))
 	for i, s := range sources {
@@ -388,14 +399,33 @@ func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, 
 		}
 		snaps <- slices.Clone(out)
 	}
-	usable := make(chan struct{}) // settling: closed by the first source with an acceptable release
-	var usableOnce sync.Once
+	usable := make(chan struct{})   // settling: closed by the first source with an acceptable release
+	answered := make(chan struct{}) // closed by the first source that answered
+	var usableOnce, answeredOnce sync.Once
+	heard := func(f found) { // f: what a source has said
+		if f.err != nil {
+			return
+		}
+		answeredOnce.Do(func() { close(answered) })
+		if settling && len(f.results) > 0 && len(m.assemble(ctx, q, prefs, []found{f}).Releases) > 0 {
+			usableOnce.Do(func() { close(usable) })
+		}
+	}
+	partial := make([]*found, len(sources)) // of the sources still at it
 	var wg sync.WaitGroup
 	for i, s := range sources {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			f := m.searchOne(srcCtx, s, backup, q, queries)
+			f := m.searchOne(srcCtx, s, backup, q, queries, func(p found) {
+				p.stands = stands[s.ID]
+				mu.Lock()
+				if !settled {
+					partial[i] = &p
+				}
+				mu.Unlock()
+				heard(p)
+			})
 			f.stands = stands[s.ID]
 			mu.Lock()
 			if settled {
@@ -406,16 +436,23 @@ func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, 
 			left--
 			report()
 			mu.Unlock()
-			if settling && len(f.results) > 0 && len(m.assemble(ctx, q, prefs, []found{f}).Releases) > 0 {
-				usableOnce.Do(func() { close(usable) })
-			}
+			heard(f)
 		}()
 	}
 	final := out
-	if settling && m.awaitSettled(ctx, &wg, usable, settle) {
+	var patience time.Duration
+	if hurried {
+		patience = m.patience
+	}
+	if (settling || hurried) && m.await(ctx, &wg, usable, answered, settle, patience) {
 		mu.Lock()
 		settled = true
 		final = slices.Clone(out)
+		for i := range final {
+			if !final[i].done && partial[i] != nil {
+				final[i] = *partial[i]
+			}
+		}
 		mu.Unlock()
 		var pending []string
 		for i := range final {
@@ -442,9 +479,11 @@ func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, 
 
 // searchOne asks one source (and, when it failed, its backup way in) and
 // reads the voice-overs of what it found.
-func (m *Manager) searchOne(ctx context.Context, s Source, backup map[int64]Source, q SearchRequest, queries []string) found {
+func (m *Manager) searchOne(ctx context.Context, s Source, backup map[int64]Source, q SearchRequest, queries []string, partial func(found)) found {
 	if isOPDS(s) {
-		res, tags, err := m.searchOPDS(ctx, s, q, queries)
+		res, tags, err := m.searchOPDS(ctx, s, q, queries, func(res []Result, tags map[string]directTag) {
+			partial(found{src: s, results: res, direct: true, tags: tags, done: true})
+		})
 		return found{src: s, results: res, err: err, direct: true, tags: tags, done: true}
 	}
 	var res []Result
@@ -472,41 +511,53 @@ func (m *Manager) searchOne(ctx context.Context, s Source, backup map[int64]Sour
 	return f
 }
 
-// awaitSettled waits for the sources of a settling search; true: it settled
-// with some still pending (the caller drops them), false: every source
-// answered (or ctx ended).
-func (m *Manager) awaitSettled(ctx context.Context, wg *sync.WaitGroup, usable <-chan struct{}, o settleOpts) bool {
+// await waits for the sources of a search that need not wait for them all;
+// true: it goes on with some still pending (the caller drops them), false:
+// every source answered (or ctx ended). A settling search (usable, closed at
+// the first usable release) goes on grace after that, or limit after it
+// began. One with patience goes on once that has passed and any source has
+// answered.
+func (m *Manager) await(ctx context.Context, wg *sync.WaitGroup, usable, answered <-chan struct{}, o settleOpts, patience time.Duration) bool {
 	began := time.Now()
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
 		close(done)
 	}()
-	select {
-	case <-done:
-		return false
-	case <-ctx.Done():
-		return false
-	case <-usable:
+	var grace, late <-chan time.Time
+	if patience > 0 {
+		t := time.NewTimer(patience)
+		defer t.Stop()
+		late = t.C
 	}
-	wait := min(o.grace, o.limit-time.Since(began))
-	if wait <= 0 {
+	var enough <-chan struct{} // answered, once the patience has passed
+	for {
+		select {
+		case <-done:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-usable:
+			usable = nil
+			wait := min(o.grace, o.limit-time.Since(began))
+			if wait > 0 {
+				t := time.NewTimer(wait)
+				defer t.Stop()
+				grace = t.C
+				continue
+			}
+		case <-late:
+			enough = answered
+			continue
+		case <-grace:
+		case <-enough:
+		}
 		select {
 		case <-done:
 			return false
 		default:
 			return true
 		}
-	}
-	t := time.NewTimer(wait)
-	defer t.Stop()
-	select {
-	case <-done:
-		return false
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
 	}
 }
 
@@ -758,7 +809,7 @@ func (m *Manager) searchSource(ctx context.Context, s Source, q SearchRequest, q
 		return nil, errNotAsked // nobody asked for this search: a failing site is left alone
 	}
 	budget := m.sourceBudget(ctx, s.ID)
-	sctx, cancel := context.WithTimeout(ctx, budget)
+	sctx, cancel := m.sourceContext(ctx, budget)
 	defer cancel()
 	r, err := m.runner(s)
 	if err != nil {
@@ -823,6 +874,29 @@ func (m *Manager) searchSource(ctx context.Context, s Source, q SearchRequest, q
 	m.clearSolverPause(s.ID)
 	m.setStatus(ctx, s.ID, StatusOK, "")
 	return results, nil
+}
+
+// sourceContext is what a source is searched under: budget for all its
+// requests. In a search a person watches (streamed) a source that waits for
+// FlareSolverr has it counted from when its solve starts instead, and
+// solverTimeout in all: its turn may come late, behind other sources.
+func (m *Manager) sourceContext(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+	_, streamed := ctx.Value(progressKey{}).(func(Progress))
+	if !streamed || IsBackground(ctx) || Settling(ctx) || m.solverTimeout <= budget {
+		return context.WithTimeout(ctx, budget)
+	}
+	hard, cancelHard := context.WithTimeout(ctx, m.solverTimeout)
+	sctx, cancel := context.WithCancel(hard)
+	timer := time.AfterFunc(budget, cancel)
+	sctx = cardigann.WithSolverClock(sctx, cardigann.SolverClock{
+		Waiting: func() { timer.Stop() },
+		Started: func() { timer.Reset(budget) },
+	})
+	return sctx, func() {
+		timer.Stop()
+		cancel()
+		cancelHard()
+	}
 }
 
 // releaseLang is ScoredRelease.Lang: a direct release's tag carries the

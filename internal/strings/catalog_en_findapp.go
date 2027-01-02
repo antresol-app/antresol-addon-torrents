@@ -17,6 +17,7 @@ func init() {
 		"Аудиокнига":           "Audiobook",
 		"Альбом":               "Album",
 		"Antresol выберет сам": "Antresol picks it",
+		"Искать в источниках":  "Search the sources",
 		// the steps
 		"Сезон %d":           "Season %d",
 		"Серия %d":           "Episode %d",

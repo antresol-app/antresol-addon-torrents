@@ -17,6 +17,8 @@ package find
 //	GET  /api/app/state?kind&tmdbId[&season]   the ways' progress ({ways});
 //	                                ?ref= of a card: none
 //	POST /api/app/cancel            stop a way's download ({done})
+//	GET  /api/app/cover?c=          a cover from the household's book catalogs
+//	                                (a card's poster; cover.go)
 //
 // A row's ref is opaque to the app: it carries what the next step or the run
 // needs (the season, the episode, the quality, the release's link), so
@@ -86,6 +88,9 @@ type AppDeps struct {
 	// (watch.Deps.Watch), and WatchError writes its errors.
 	Watch      func(ctx context.Context, u addonkit.User, ih string, idx int) (string, error)
 	WatchError func(w http.ResponseWriter, r *http.Request, what string, err error)
+	// Cover reads a picture of the household's book catalogs by its key
+	// (indexer.Manager.CatalogCover); nil = there are none.
+	Cover func(ctx context.Context, key string) ([]byte, string, error)
 }
 
 // RegisterApp adds the app routes to mux (the profiles' /api/ routes).
@@ -99,6 +104,7 @@ func RegisterApp(mux *http.ServeMux, d AppDeps) {
 	// do now
 	mux.Handle("GET /api/app/state", httpx.Adults(http.HandlerFunc(h.state)))
 	mux.Handle("POST /api/app/cancel", httpx.Adults(http.HandlerFunc(h.cancel)))
+	mux.Handle("GET /api/app/cover", httpx.Adults(http.HandlerFunc(h.cover)))
 }
 
 type appHandlers struct {

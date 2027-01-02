@@ -1,11 +1,9 @@
 package opds
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/antresol-app/antresol/addonkit"
 )
@@ -49,11 +47,6 @@ func (t privateErr) RoundTrip(req *http.Request) (*http.Response, error) {
 		err = &Error{Msg: ErrPrivate.Msg, Err: err, kind: ErrPrivate}
 	}
 	return resp, err
-}
-
-// withTimeout bounds one feed request.
-func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, 30*time.Second)
 }
 
 // errDowngrade: a redirect from https to http would send the login in the

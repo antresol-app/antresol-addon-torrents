@@ -11,10 +11,15 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/metadata"
 )
@@ -111,8 +116,12 @@ func (c *Client) get(ctx context.Context, p string, q url.Values, out any) error
 	return c.getter().JSON(ctx, u, p, out)
 }
 
+// search runs a search.json query, reading searchFields unless q names
+// other fields.
 func (c *Client) search(ctx context.Context, q url.Values) ([]Doc, error) {
-	q.Set("fields", searchFields)
+	if !q.Has("fields") {
+		q.Set("fields", searchFields)
+	}
 	var raw struct {
 		Docs []struct {
 			Key       string   `json:"key"`
@@ -225,4 +234,175 @@ func (c *Client) CoverURL(coverID int) string {
 		return ""
 	}
 	return strings.TrimRight(c.CoversBase, "/") + "/b/id/" + strconv.Itoa(coverID) + "-L.jpg?default=false"
+}
+
+// coverFields are what a cover lookup reads.
+const coverFields = "key,title,author_name,first_publish_year,cover_i"
+
+// Bounds of the cover lookups: the works of one WorkCovers request, and the
+// results of a CoverByTitle search.
+const (
+	coverKeys    = 100
+	coverResults = 20
+)
+
+// WorkCovers is the cover id and first publish year of many works in one
+// request, by work key ("/works/OL1W"); keys may also be "OL1W", anything
+// else is skipped. A work's cover is its own or one of its editions'; 0:
+// neither has one. A key with no entry in the answer is not in the search
+// index (a work merged into another, often): CoverByTitle finds it. At most
+// coverKeys keys are asked.
+func (c *Client) WorkCovers(ctx context.Context, keys []string) (map[string]Doc, error) {
+	var want []string
+	for _, k := range keys {
+		m := workKey.FindStringSubmatch(strings.TrimSpace(k))
+		if m == nil || len(want) == coverKeys || slices.Contains(want, "/works/"+m[1]) {
+			continue
+		}
+		want = append(want, "/works/"+m[1])
+	}
+	out := map[string]Doc{}
+	if len(want) == 0 {
+		return out, nil
+	}
+	docs, err := c.search(ctx, url.Values{"q": {"key:(" + strings.Join(want, " OR ") + ")"},
+		"fields": {"key,cover_i,first_publish_year"}, "limit": {strconv.Itoa(len(want))}})
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range docs {
+		d.CoverID = max(d.CoverID, 0)
+		out[d.Key] = d
+	}
+	return out, nil
+}
+
+// CoverByTitle finds a work with a cover by its original title and author
+// ("" = any): one of that title, accents aside; else one of the same
+// author's whose title holds it (a volume of a series is often listed as
+// «Saga 2. Title»). A title of one word is held by its sequels too, so only
+// a longer one is looked for inside others. false: none has a cover.
+func (c *Client) CoverByTitle(ctx context.Context, title, author string) (Doc, bool, error) {
+	title, author = strings.TrimSpace(title), strings.TrimSpace(author)
+	want := fold(title)
+	if want == "" {
+		return Doc{}, false, nil
+	}
+	q := url.Values{"title": {title}, "fields": {coverFields}, "limit": {strconv.Itoa(coverResults)}}
+	if author != "" {
+		q.Set("author", author)
+	}
+	docs, err := c.search(ctx, q)
+	if err != nil {
+		return Doc{}, false, err
+	}
+	for _, d := range docs {
+		if d.CoverID > 0 && fold(d.Title) == want {
+			return d, true, nil
+		}
+	}
+	if !strings.Contains(want, " ") {
+		return Doc{}, false, nil
+	}
+	ours := []string{fold(author)}
+	if last, first, ok := strings.Cut(author, ","); ok { // «Surname, Name»
+		ours = []string{fold(first + " " + last)}
+	}
+	for _, d := range docs {
+		theirs := make([]string, len(d.Authors))
+		for i, a := range d.Authors {
+			if last, first, ok := strings.Cut(a, ","); ok {
+				a = first + " " + last
+			}
+			theirs[i] = fold(a)
+		}
+		if d.CoverID > 0 && strings.Contains(" "+fold(d.Title)+" ", " "+want+" ") && surnameMatch(ours, theirs) {
+			return d, true, nil
+		}
+	}
+	return Doc{}, false, nil
+}
+
+// fold is a title or a name normalised for comparing spellings: as
+// metadata.NormTitle, without the accents of Latin letters («й» stays).
+func fold(s string) string {
+	var b strings.Builder
+	latin := false
+	for _, r := range norm.NFD.String(strings.ToLower(s)) {
+		if unicode.Is(unicode.Mn, r) {
+			if !latin {
+				b.WriteRune(r)
+			}
+			continue
+		}
+		latin = unicode.Is(unicode.Latin, r)
+		switch r { // letters NFD does not take apart
+		case 'ł':
+			r = 'l'
+		case 'ø':
+			r = 'o'
+		case 'đ':
+			r = 'd'
+		}
+		b.WriteRune(r)
+	}
+	return metadata.NormTitle(b.String())
+}
+
+// patronymic reports a Russian patronymic ("Николаевич", "Ивановна"): in
+// "Толстой Лев Николаевич" the surname is then the first word.
+func patronymic(w string) bool {
+	for _, s := range []string{"ович", "евич", "ич", "овна", "евна", "ична", "инична"} {
+		if strings.HasSuffix(w, s) && utf8.RuneCountInString(w) > utf8.RuneCountInString(s)+2 {
+			return true
+		}
+	}
+	return false
+}
+
+// ourSurnames are the possible surnames in the item's author names. The
+// last word always counts ("Лев Толстой", "Л. Н. Толстой"); the first word
+// only where it is a surname by shape: a two-word "Толстой Лев", or
+// "Толстой Лев Николаевич" ending in a patronymic. Initials never count.
+func ourSurnames(authors []string) map[string]bool {
+	out := map[string]bool{}
+	add := func(s string) {
+		if utf8.RuneCountInString(s) > 1 {
+			out[s] = true
+		}
+	}
+	for _, a := range authors {
+		w := strings.Fields(metadata.NormTitle(a))
+		if len(w) == 0 {
+			continue
+		}
+		add(w[len(w)-1])
+		if len(w) == 2 || (len(w) >= 3 && patronymic(w[len(w)-1])) {
+			add(w[0])
+		}
+	}
+	return out
+}
+
+// theirSurname is the surname of an Open Library author name: before the
+// comma of "Толстой, Лев", else the last word.
+func theirSurname(a string) string {
+	if i := strings.Index(a, ","); i > 0 {
+		a = a[:i]
+	}
+	w := strings.Fields(metadata.NormTitle(a))
+	if len(w) == 0 {
+		return ""
+	}
+	return w[len(w)-1]
+}
+
+func surnameMatch(ours, theirs []string) bool {
+	set := ourSurnames(ours)
+	for _, a := range theirs {
+		if s := theirSurname(a); utf8.RuneCountInString(s) > 1 && set[s] {
+			return true
+		}
+	}
+	return false
 }

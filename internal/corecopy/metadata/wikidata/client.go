@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,19 +23,12 @@ import (
 )
 
 // DefaultMinInterval spaces requests when Client.Limiter is nil (a search
-// is up to four requests).
+// is up to six requests).
 const DefaultMinInterval = 100 * time.Millisecond
 
-const (
-	maxRetries = 2 // after HTTP 429 / 503
-	searchSize = 12
-	maxWorks   = 8
-)
+const maxRetries = 2 // after HTTP 429 / 503
 
 var retryDelay = 2 * time.Second
-
-// scholarlyArticle (Q13442814) has authors too, but is not a book.
-const scholarlyArticle = "Q13442814"
 
 // Client talks to the Wikidata API (wbsearchentities, wbgetentities).
 type Client struct {
@@ -70,6 +62,10 @@ type Work struct {
 	Year                 int    // first publication (P577), 0 = unknown
 	OpenLibrary          string // "/works/OL19061442W" (P648), "" = none
 	Sitelinks            int    // Wikipedia articles: how known the work is
+	Found                Found  // how the search came to it
+	// Series: the series (its item id) the work was listed as a part of,
+	// "" = it was not; the parts of one stand in reading order.
+	Series string
 }
 
 // ErrOff: Wikidata is switched off in the settings («Внешние сервисы»).
@@ -267,124 +263,4 @@ func (c *Client) entitiesPart(ctx context.Context, ids []string, props string, o
 		out[k] = e
 	}
 	return nil
-}
-
-// SearchBooks finds written works whose label or alias matches q (lang:
-// the language of q, "ru" or "en"), in Wikidata's order (best match first).
-// An edition found (a translation, P629 «edition of») stands for its work.
-// Only items with an author (P50) count; scholarly articles do not.
-func (c *Client) SearchBooks(ctx context.Context, q, lang string) ([]Work, error) {
-	var found struct {
-		Search []struct {
-			ID string `json:"id"`
-		} `json:"search"`
-	}
-	sq := url.Values{"action": {"wbsearchentities"}, "search": {q}, "language": {lang}, "uselang": {lang},
-		"type": {"item"}, "limit": {strconv.Itoa(searchSize)}}
-	if err := c.get(ctx, sq, &found); err != nil {
-		return nil, err
-	}
-	if len(found.Search) == 0 {
-		return []Work{}, nil
-	}
-	ids := make([]string, 0, len(found.Search))
-	for _, s := range found.Search {
-		ids = append(ids, s.ID)
-	}
-	ents, err := c.entities(ctx, ids, "labels|claims|sitelinks")
-	if err != nil {
-		return nil, err
-	}
-	// editions stand for their works: fetch the works not found themselves
-	var order, missing []string
-	edRU := map[string]string{} // work id -> the Russian title of its edition found
-	seen := map[string]bool{}
-	for _, id := range ids {
-		e, ok := ents[id]
-		// a film or a series (a director, P57) credits the book's author too
-		if !ok || len(e.items("P50")) == 0 || len(e.Claims["P57"]) > 0 || slices.Contains(e.items("P31"), scholarlyArticle) {
-			continue
-		}
-		work := id
-		if of := e.items("P629"); len(of) > 0 {
-			work = of[0]
-			if t, l := e.title(); l == "ru" && edRU[work] == "" {
-				edRU[work] = t
-			} else if t := e.label("ru"); t != "" && edRU[work] == "" {
-				edRU[work] = t
-			}
-			if _, have := ents[work]; !have && !seen[work] {
-				missing = append(missing, work)
-			}
-		}
-		if !seen[work] {
-			seen[work] = true
-			order = append(order, work)
-		}
-	}
-	if len(missing) > 0 {
-		more, err := c.entities(ctx, missing, "labels|claims|sitelinks")
-		if err != nil {
-			return nil, err
-		}
-		for k, e := range more {
-			ents[k] = e
-		}
-	}
-	if len(order) > maxWorks {
-		order = order[:maxWorks]
-	}
-	var authorIDs []string
-	for _, id := range order {
-		for _, a := range ents[id].items("P50") {
-			if !slices.Contains(authorIDs, a) {
-				authorIDs = append(authorIDs, a)
-			}
-		}
-	}
-	authors := map[string]entity{}
-	if len(authorIDs) > 0 {
-		if authors, err = c.entities(ctx, authorIDs, "labels"); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]Work, 0, len(order))
-	for _, id := range order {
-		e, ok := ents[id]
-		if !ok {
-			continue
-		}
-		w := Work{ID: id, TitleRU: e.label("ru"), TitleEN: e.label("en"), Year: e.year(), Sitelinks: len(e.Sitelinks)}
-		if t, l := e.title(); t != "" {
-			w.Original = t
-			if l == "ru" && w.TitleRU == "" {
-				w.TitleRU = t
-			}
-		}
-		if w.TitleRU == "" {
-			w.TitleRU = edRU[id]
-		}
-		if ol := e.str("P648"); strings.HasPrefix(ol, "OL") && strings.HasSuffix(ol, "W") {
-			w.OpenLibrary = "/works/" + ol
-		}
-		for _, a := range e.items("P50") {
-			ae := authors[a]
-			ru, en := ae.label("ru"), ae.label("en")
-			if ru == "" {
-				ru = en
-			}
-			if en == "" {
-				en = ru
-			}
-			if ru != "" {
-				w.AuthorsRU = append(w.AuthorsRU, ru)
-				w.AuthorsEN = append(w.AuthorsEN, en)
-			}
-		}
-		if w.TitleRU == "" && w.TitleEN == "" && w.Original == "" {
-			continue
-		}
-		out = append(out, w)
-	}
-	return out, nil
 }

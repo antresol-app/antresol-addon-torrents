@@ -108,7 +108,7 @@ func TestAppSearch_KindBooksCards(t *testing.T) {
 	if e.acq.tmdbLang != "" {
 		t.Fatal("TMDB was asked")
 	}
-	if len(a.Cards) != 3 {
+	if len(a.Cards) != 4 { // and the query itself, last
 		t.Fatalf("cards: %+v", a.Cards)
 	}
 	c := a.Cards[0]
@@ -151,7 +151,7 @@ func TestAppSearch_KindAudiobookAndMusic(t *testing.T) {
 	e := newAppEnv(t)
 	e.acq.media = books()[:1]
 	_, _, a := e.search(t, "q=x&kind=audiobook", adultU)
-	if len(a.Cards) != 1 || a.Cards[0].LibraryKind != "audiobook" || e.acq.mediaAsked[0] != "audiobook:x" {
+	if len(a.Cards) != 2 || a.Cards[0].LibraryKind != "audiobook" || e.acq.mediaAsked[0] != "audiobook:x" {
 		t.Fatalf("audiobook: %+v %v", a.Cards, e.acq.mediaAsked)
 	}
 	e.acq.mediaAsked = nil
@@ -165,13 +165,63 @@ func TestAppSearch_KindAudiobookAndMusic(t *testing.T) {
 	// every kind at once: the titles, then the music's cards, then the books'
 	e.acq.mediaAsked = nil
 	_, _, a = e.search(t, "q=x&kind=book,video,music,comic,book", adultU)
-	if len(a.Titles) != 2 || len(a.Cards) != 2 || strings.Join(e.acq.mediaAsked, "|") != "music:x|book:x" {
+	if len(a.Titles) != 2 || len(a.Cards) != 3 || strings.Join(e.acq.mediaAsked, "|") != "music:x|book:x" {
 		t.Fatalf("all: %+v %v", a, e.acq.mediaAsked)
 	}
 	// comics have nothing here
 	code, body, _ := e.search(t, "q=x&kind=comic", adultU)
 	if code != 200 || body != `{"cards":[],"titles":[]}` {
 		t.Fatalf("comic: %d %s", code, body)
+	}
+}
+
+// The last card of books is the query itself, so that what no catalog knows
+// can still be looked for in the sources: no author, the same steps.
+func TestAppSearch_QueryCard(t *testing.T) {
+	e := newAppEnv(t)
+	_, body, a := e.search(t, "q=%20nobody%20knows%20it%20&kind=book,audiobook", adultU)
+	if len(a.Cards) != 1 {
+		t.Fatalf("%s", body)
+	}
+	c := a.Cards[0]
+	if c.Title != "nobody knows it" || c.Detail != "" || c.Label != "Искать в источниках" || c.Way != "keep" ||
+		c.Art != "portrait" || c.Poster != "" || c.LibraryItemID != 0 {
+		t.Fatalf("%+v", c)
+	}
+	s := e.step(t, cardBody("keep", c.Ref))
+	if len(s.Rows) != 2 {
+		t.Fatalf("%+v", s)
+	}
+	e.step(t, cardBody("keep", s.Rows[0].Ref))
+	if rq := e.acq.relReqs[0]; rq.Kind != "book" || rq.Title != "nobody knows it" || rq.Artist != "" || rq.ExtID != "" {
+		t.Fatalf("%+v", rq)
+	}
+	_, _, en := e.search(t, "q=x&kind=book", `{"id":5,"lang":"en"}`)
+	if len(en.Cards) != 1 || en.Cards[0].Label != "Search the sources" {
+		t.Fatalf("en: %+v", en.Cards)
+	}
+	// no query, no card; music has none
+	if _, _, a := e.search(t, "q=%20&kind=book", adultU); len(a.Cards) != 0 {
+		t.Fatalf("empty query: %+v", a.Cards)
+	}
+	if _, _, a := e.search(t, "q=x&kind=music", adultU); len(a.Cards) != 0 {
+		t.Fatalf("music: %+v", a.Cards)
+	}
+}
+
+// The covers of the household's catalogs are read through the addon.
+func TestAppCover(t *testing.T) {
+	e := newAppEnv(t)
+	w := e.call("GET", "/api/app/cover?c=k1", adultU, "")
+	if w.Code != 200 || w.Body.String() != "picture of k1" || w.Header().Get("Content-Type") != "image/png" ||
+		w.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(w.Header().Get("Cache-Control"), "private") {
+		t.Fatalf("%d %v %q", w.Code, w.Header(), w.Body)
+	}
+	if w := e.call("GET", "/api/app/cover?c=gone", adultU, ""); w.Code != 404 {
+		t.Fatalf("unknown: %d", w.Code)
+	}
+	if w := e.call("GET", "/api/app/cover?c=k1", kidU, ""); w.Code != 403 {
+		t.Fatalf("kid: %d", w.Code)
 	}
 }
 

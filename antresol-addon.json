@@ -8,11 +8,11 @@
     "ru": "Поиск и загрузка раздач, источники, торрент-движок",
     "en": "Searching and downloading releases, sources, the torrent engine"
   },
-  "version": "0.5.4",
+  "version": "0.5.5",
   "author": "Antresol",
   "homepage": "",
   "contract": 1,
-  "minCore": "0.8.112",
+  "minCore": "0.8.126",
   "platforms": {},
   "access": "adults",
   "helpers": [

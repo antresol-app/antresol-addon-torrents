@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/library"
@@ -34,15 +35,34 @@ func (f *fakeMB) CoverURL(id string) string { return "https://caa/" + id }
 type fakeOL struct {
 	docs []openlibrary.Doc
 	err  error
-	// byTitle: Search answers (cover lookups), keyed by "title|author"
-	byTitle map[string][]openlibrary.Doc
+	// works: WorkCovers answers, by work key; byTitle: CoverByTitle's, keyed
+	// by "title|author"
+	works   map[string]openlibrary.Doc
+	byTitle map[string]openlibrary.Doc
+	mu      sync.Mutex
+	asked   [][]string // the keys of each WorkCovers
 	lookups []string
 }
 
 func (f *fakeOL) SearchQ(context.Context, string) ([]openlibrary.Doc, error) { return f.docs, f.err }
-func (f *fakeOL) Search(_ context.Context, title, author string) ([]openlibrary.Doc, error) {
+func (f *fakeOL) WorkCovers(_ context.Context, keys []string) (map[string]openlibrary.Doc, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, keys)
+	out := map[string]openlibrary.Doc{}
+	for _, k := range keys {
+		if d, ok := f.works[k]; ok {
+			out[k] = d
+		}
+	}
+	return out, nil
+}
+func (f *fakeOL) CoverByTitle(_ context.Context, title, author string) (openlibrary.Doc, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lookups = append(f.lookups, title+"|"+author)
-	return f.byTitle[title+"|"+author], nil
+	d, ok := f.byTitle[title+"|"+author]
+	return d, ok, nil
 }
 func (f *fakeOL) CoverURL(id int) string {
 	if id == 0 {
@@ -395,10 +415,7 @@ func TestDiscoverBooksRussianTitleFromWikidata(t *testing.T) {
 	wd := &fakeWD{works: shantaram}
 	e.svc.o.Wikidata = wd
 	// Open Library has no Russian edition: nothing for «Шантарам»
-	e.ol.byTitle = map[string][]openlibrary.Doc{"Shantaram|Gregory David Roberts": {
-		{Key: "/works/OL5730814W", Title: "Shantaram", CoverID: 1},
-		{Key: "/works/OL19061442W", Title: "Shantaram", CoverID: 7, Year: 2003},
-	}}
+	e.ol.works = map[string]openlibrary.Doc{"/works/OL19061442W": {Key: "/works/OL19061442W", CoverID: 7, Year: 2003}}
 	cs, err := e.svc.DiscoverMedia(context.Background(), KindBook, "Шантарам")
 	if err != nil {
 		t.Fatal(err)

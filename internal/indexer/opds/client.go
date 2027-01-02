@@ -16,16 +16,18 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
 )
 
-// Limits of one response: a feed page, an OpenSearch description.
-const (
-	maxFeedBytes = 8 << 20
-	maxPages     = 3
-)
+// maxFeedBytes limits one response: a feed page, an OpenSearch description.
+const maxFeedBytes = 8 << 20
+
+// MaxPages is how many pages of one query's results are read.
+const MaxPages = 3
 
 // Error is a failure with a Russian message for the sources screen; Is
 // matches the sentinel it was made from.
@@ -75,10 +77,12 @@ type AcqLink struct {
 }
 
 // Entry is a book of a result feed. Details is its web page (absolute),
-// Lang its dc:language.
+// Lang its dc:language. Author is Authors joined. Cover is the address of
+// its picture ("" = none), the full one before the thumbnail.
 type Entry struct {
 	Title, Author, ID, Details string
-	Lang                       string
+	Authors                    []string
+	Lang, Cover                string
 	Links                      []AcqLink
 }
 
@@ -87,7 +91,17 @@ type Entry struct {
 type Client struct {
 	URL, Username, Password string
 	HTTP                    *http.Client
+	// Gate, when set (a channel of capacity 1), is held for each request:
+	// clients that share it ask the catalog one thing at a time.
+	Gate chan struct{}
+	// Hang is how long a request may take before it is given up and tried
+	// once more, with twice the time (0: hangAfter).
+	Hang time.Duration
 }
+
+// hangAfter: a catalog that has not answered by then is likely stuck on
+// that request, and answers the same one asked again.
+const hangAfter = 15 * time.Second
 
 // Atom as OPDS catalogs send it (tags match any namespace).
 type atomLink struct {
@@ -162,7 +176,8 @@ func (t Template) Host() string {
 }
 
 // get fetches one document of at most maxFeedBytes and returns it with its
-// final URL (relative links resolve against it).
+// final URL (relative links resolve against it). It waits for the Gate, and
+// asks a second time when the first answer does not come (Hang).
 func (c *Client) get(ctx context.Context, st *site, u *url.URL) ([]byte, *url.URL, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, nil, ErrBadURL
@@ -170,8 +185,32 @@ func (c *Client) get(ctx context.Context, st *site, u *url.URL) ([]byte, *url.UR
 	if !st.allowed(u) {
 		return nil, nil, ErrForeignHost
 	}
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
+	if c.Gate != nil {
+		select {
+		case c.Gate <- struct{}{}:
+			defer func() { <-c.Gate }()
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+	hang := c.Hang
+	if hang <= 0 {
+		hang = hangAfter
+	}
+	for attempt := 1; ; attempt++ {
+		actx, cancel := context.WithTimeout(ctx, time.Duration(attempt)*hang)
+		body, final, err := c.fetch(actx, st, u)
+		hung := errors.Is(actx.Err(), context.DeadlineExceeded)
+		cancel()
+		if err != nil && hung && ctx.Err() == nil && attempt == 1 {
+			continue
+		}
+		return body, final, err
+	}
+}
+
+// fetch is one attempt of get.
+func (c *Client) fetch(ctx context.Context, st *site, u *url.URL) ([]byte, *url.URL, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, nil, wrap(ErrBadURL, err)
@@ -180,6 +219,11 @@ func (c *Client) get(ctx context.Context, st *site, u *url.URL) ([]byte, *url.UR
 	req.Header.Set("User-Agent", version.UserAgent)
 	credHost := st.root.Hostname()
 	if c.Username != "" && strings.EqualFold(u.Hostname(), credHost) {
+		// an https catalog behind a proxy often links its own pages by http:
+		// the login does not go in the clear
+		if st.root.Scheme == "https" && u.Scheme == "http" {
+			req.URL.Scheme, req.URL.Host, req.Host = "https", st.root.Host, st.root.Host
+		}
 		req.SetBasicAuth(c.Username, c.Password)
 	}
 	resp, err := SameSite(c.http(), credHost, false).Do(req)
@@ -264,85 +308,143 @@ func (c *Client) CatalogHost(ctx context.Context) (string, error) {
 	return st.host, nil
 }
 
-// Template is a catalog's search template, found once for several queries.
+// Template is a catalog's search template, found once for several queries
+// and safe to share between them.
 type Template struct {
-	site *site
-	searchTemplate
+	site  *site
+	state *templateState
 }
 
-// Template reads the root feed's search link: an OpenSearch description,
-// or an Atom template.
+// templateState: the search in use, and the OpenSearch descriptions kept
+// for when the preferred Atom search fails.
+type templateState struct {
+	mu    sync.Mutex
+	cur   searchTemplate
+	spare []atomLink
+	root  *url.URL
+}
+
+// Template reads the root feed's search link: an Atom template, or an
+// OpenSearch description.
 func (c *Client) Template(ctx context.Context) (Template, error) {
 	st, f, final, err := c.open(ctx)
 	if err != nil {
 		return Template{}, err
 	}
-	tmpl, err := c.template(ctx, st, final, f)
+	state, err := c.template(ctx, st, final, f)
 	if err != nil {
 		return Template{}, err
 	}
-	return Template{st, tmpl}, nil
+	return Template{st, state}, nil
+}
+
+// Page is one page of a search's results; Next leads to the following one
+// (nil: none).
+type Page struct {
+	Entries []Entry
+	Next    *url.URL
+}
+
+// Page reads the first page of the results of q. When the preferred search
+// of the catalog fails, its OpenSearch description's is tried, and kept if
+// it answers.
+func (c *Client) Page(ctx context.Context, t Template, q string) (Page, error) {
+	if t.site == nil {
+		return Page{}, ErrNoSearch
+	}
+	t.state.mu.Lock()
+	cur, spare, root := t.state.cur, t.state.spare, t.state.root
+	t.state.mu.Unlock()
+	p, err := c.first(ctx, t.site, cur, q)
+	if err == nil || len(spare) == 0 || ctx.Err() != nil || errors.Is(err, ErrAuth) {
+		return p, err
+	}
+	other, derr := c.described(ctx, t.site, root, spare)
+	if derr != nil || other.template == "" {
+		return p, err
+	}
+	p, err = c.first(ctx, t.site, other, q)
+	if err == nil {
+		t.state.mu.Lock()
+		t.state.cur, t.state.spare = other, nil
+		t.state.mu.Unlock()
+	}
+	return p, err
+}
+
+// first reads the first page of q by tmpl; a navigation answer («search
+// books» / «search authors») is followed to the books.
+func (c *Client) first(ctx context.Context, st *site, tmpl searchTemplate, q string) (Page, error) {
+	u, err := url.Parse(fillTemplate(tmpl.template, q))
+	if err != nil {
+		return Page{}, wrap(ErrNoSearch, err)
+	}
+	p, books, err := c.page(ctx, st, tmpl.base.ResolveReference(u))
+	if err == nil && len(p.Entries) == 0 && books != nil {
+		p, _, err = c.page(ctx, st, books)
+	}
+	return p, err
+}
+
+// NextPage reads the page a Page's Next leads to.
+func (c *Client) NextPage(ctx context.Context, t Template, next *url.URL) (Page, error) {
+	if t.site == nil || next == nil {
+		return Page{}, ErrNoSearch
+	}
+	p, _, err := c.page(ctx, t.site, next)
+	return p, err
+}
+
+// page reads one result feed; books is its «search books» link.
+func (c *Client) page(ctx context.Context, st *site, u *url.URL) (Page, *url.URL, error) {
+	f, cur, err := c.feed(ctx, st, u)
+	if err != nil {
+		return Page{}, nil, err
+	}
+	var p Page
+	for _, e := range f.Entries {
+		if ent, ok := entryOf(cur, e); ok {
+			p.Entries = append(p.Entries, ent)
+		}
+	}
+	for _, l := range f.Links {
+		if l.Rel == "next" && l.Href != "" {
+			if nu, err := cur.Parse(l.Href); err == nil {
+				p.Next = nu
+			}
+			break
+		}
+	}
+	books, _ := bookSearchLink(cur, f)
+	return p, books, nil
 }
 
 // SearchWith reads the result feed of q for up to 3 pages (rel="next").
 func (c *Client) SearchWith(ctx context.Context, t Template, q string) ([]Entry, error) {
-	st, tmpl := t.site, t.searchTemplate
-	if st == nil {
-		return nil, ErrNoSearch
-	}
-	u, err := url.Parse(fillTemplate(tmpl.template, q))
-	if err != nil {
-		return nil, wrap(ErrNoSearch, err)
-	}
-	next := tmpl.base.ResolveReference(u)
 	var out []Entry
 	seen := map[string]bool{}
-	followedBooks := false
-	for page := 0; page < maxPages && next != nil; page++ {
-		f, cur, err := c.feed(ctx, st, next)
-		if err != nil {
-			if page > 0 {
-				return out, nil // later pages are a bonus
-			}
-			return nil, err
-		}
-		next = nil
-		n := 0
-		for _, e := range f.Entries {
-			ent, ok := entryOf(cur, e)
-			if !ok {
-				continue
-			}
-			n++
-			key := ent.ID
+	p, err := c.Page(ctx, t, q)
+	if err != nil {
+		return nil, err
+	}
+	for page := 1; ; page++ {
+		for _, e := range p.Entries {
+			key := e.ID
 			if key == "" {
-				key = ent.Links[0].Href
+				key = e.Links[0].Href
 			}
 			if !seen[key] {
 				seen[key] = true
-				out = append(out, ent)
+				out = append(out, e)
 			}
 		}
-		if n == 0 && !followedBooks {
-			// Flibusta's plain search answers «Поиск книг» / «Поиск
-			// авторов»: follow the books one
-			if l, ok := bookSearchLink(cur, f); ok {
-				followedBooks = true
-				next = l
-				page--
-				continue
-			}
+		if p.Next == nil || page >= MaxPages {
+			return out, nil
 		}
-		for _, l := range f.Links {
-			if l.Rel == "next" && l.Href != "" {
-				if nu, err := cur.Parse(l.Href); err == nil {
-					next = nu
-				}
-				break
-			}
+		if p, err = c.NextPage(ctx, t, p.Next); err != nil {
+			return out, nil // later pages are a bonus
 		}
 	}
-	return out, nil
 }
 
 type searchTemplate struct {
@@ -350,8 +452,11 @@ type searchTemplate struct {
 	base     *url.URL
 }
 
-// template finds the search link of the root feed (read from rootURL).
-func (c *Client) template(ctx context.Context, st *site, rootURL *url.URL, f atomFeed) (searchTemplate, error) {
+// template finds the search links of the root feed (read from rootURL). An
+// Atom search of the searchTerm kind is preferred, asked for books: it
+// answers without the description, and on the catalogs that have both it is
+// much the faster one. Else the OpenSearch description's, then the Atom one.
+func (c *Client) template(ctx context.Context, st *site, rootURL *url.URL, f atomFeed) (*templateState, error) {
 	var osd, atom []atomLink
 	for _, l := range f.Links {
 		if l.Rel != "search" || l.Href == "" {
@@ -363,6 +468,40 @@ func (c *Client) template(ctx context.Context, st *site, rootURL *url.URL, f ato
 			atom = append(atom, l)
 		}
 	}
+	for _, l := range atom {
+		if href, ok := booksSearch(l.Href); ok {
+			return &templateState{cur: searchTemplate{href, rootURL}, spare: osd, root: rootURL}, nil
+		}
+	}
+	found, err := c.described(ctx, st, rootURL, osd)
+	if err != nil && len(atom) == 0 {
+		return nil, err
+	}
+	if found.template == "" {
+		if len(atom) == 0 {
+			return nil, ErrNoSearch
+		}
+		found = searchTemplate{atom[0].Href, rootURL}
+	}
+	return &templateState{cur: found}, nil
+}
+
+// booksSearch is an Atom template of the «?searchTerm=» kind asked for books
+// alone (searchType=books): without it such a catalog answers with a choice
+// of what to search, or not at all.
+func booksSearch(href string) (string, bool) {
+	if !strings.Contains(href, "searchTerm={searchTerms}") {
+		return "", false
+	}
+	if !strings.Contains(href, "searchType=") {
+		href += "&searchType=books"
+	}
+	return href, true
+}
+
+// described is the search template of the first OpenSearch description of
+// osd that has one ("" when none has).
+func (c *Client) described(ctx context.Context, st *site, rootURL *url.URL, osd []atomLink) (searchTemplate, error) {
 	for _, l := range osd {
 		u, err := rootURL.Parse(l.Href)
 		if err != nil {
@@ -370,9 +509,6 @@ func (c *Client) template(ctx context.Context, st *site, rootURL *url.URL, f ato
 		}
 		body, final, err := c.get(ctx, st, u)
 		if err != nil {
-			if len(atom) > 0 {
-				break
-			}
 			return searchTemplate{}, err
 		}
 		var d openSearch
@@ -396,10 +532,7 @@ func (c *Client) template(ctx context.Context, st *site, rootURL *url.URL, f ato
 			return searchTemplate{best, final}, nil
 		}
 	}
-	if len(atom) > 0 {
-		return searchTemplate{atom[0].Href, rootURL}, nil
-	}
-	return searchTemplate{}, ErrNoSearch
+	return searchTemplate{}, nil
 }
 
 var reOptionalParam = regexp.MustCompile(`\{[A-Za-z:]+\?\}`)
@@ -426,6 +559,12 @@ func bookSearchLink(cur *url.URL, f atomFeed) (*url.URL, bool) {
 	return nil, false
 }
 
+// coverRel ranks the links of an entry's picture.
+var coverRel = map[string]int{
+	"http://opds-spec.org/image": 2, "http://opds-spec.org/cover": 2, "x-stanza-cover-image": 2,
+	"http://opds-spec.org/image/thumbnail": 1, "http://opds-spec.org/thumbnail": 1, "x-stanza-cover-image-thumbnail": 1,
+}
+
 // entryOf converts an entry with acquisition links (relative to cur).
 func entryOf(cur *url.URL, e atomEntry) (Entry, bool) {
 	out := Entry{Title: clean(e.Title), ID: strings.TrimSpace(e.ID), Lang: strings.ToLower(strings.TrimSpace(e.Lang))}
@@ -435,7 +574,8 @@ func entryOf(cur *url.URL, e atomEntry) (Entry, bool) {
 			authors = append(authors, n)
 		}
 	}
-	out.Author = strings.Join(authors, ", ")
+	out.Author, out.Authors = strings.Join(authors, ", "), authors
+	cover := 0 // rank of out.Cover: 2 = the picture, 1 = its thumbnail
 	for _, l := range e.Links {
 		u, err := cur.Parse(strings.TrimSpace(l.Href))
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -447,6 +587,8 @@ func entryOf(cur *url.URL, e atomEntry) (Entry, bool) {
 			out.Links = append(out.Links, AcqLink{Href: u.String(), Type: strings.ToLower(strings.TrimSpace(l.Type)), Size: max(size, 0)})
 		case l.Rel == "alternate" && strings.Contains(l.Type, "html") && out.Details == "":
 			out.Details = u.String()
+		case coverRel[l.Rel] > cover:
+			cover, out.Cover = coverRel[l.Rel], u.String()
 		}
 	}
 	return out, len(out.Links) > 0 && out.Title != ""

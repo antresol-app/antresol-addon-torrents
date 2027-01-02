@@ -35,10 +35,10 @@ var (
 	reYearOnly   = regexp.MustCompile(`^(?:19|20)\d\d$`)
 
 	reDiscTrack = regexp.MustCompile(`^(\d{1,2})-(\d{2,3})[\s._]+(.+)$`)
-	reTrackNo   = regexp.MustCompile(`^(\d{1,3})(?:\s*[-.)_]\s*|\s+)(.+)$`)
+	reTrackNo   = regexp.MustCompile(`^(\d{1,3})(?:\s*[-–—.)_]\s*|\s+)(.+)$`)
 	reNumOnly   = regexp.MustCompile(`^\s*(\d{1,3})\s*$`)
 	// reTagTrackNo: «01. Title», «3 - Title» in a tag's title (a dot or dash is required)
-	reTagTrackNo = regexp.MustCompile(`^(\d{1,3})\s*[-.]\s+(.+)$`)
+	reTagTrackNo = regexp.MustCompile(`^(\d{1,3})\s*[-–—.]\s+(.+)$`)
 )
 
 // discFolder returns the disc number of a disc folder name, or 0.
@@ -150,7 +150,7 @@ func cleanTagTitle(title string, no int) string {
 // a "1-01 Title" name (0 otherwise).
 func parseTrackFileDisc(stem string) (disc, no int, title string) {
 	s := strings.TrimSpace(stem)
-	clean := func(t string) string { return strings.Trim(strings.TrimSpace(t), " -._") }
+	clean := func(t string) string { return strings.Trim(strings.TrimSpace(t), " -–—._") }
 	if m := reDiscTrack.FindStringSubmatch(s); m != nil {
 		disc, _ = strconv.Atoi(m[1])
 		no, _ = strconv.Atoi(m[2])

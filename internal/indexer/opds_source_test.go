@@ -241,3 +241,16 @@ func TestOPDSMirrorSearchAndFetch(t *testing.T) {
 	}
 	body.Close()
 }
+
+// A book's file named by http in an https catalog: the login is not sent in
+// the clear.
+func TestOPDSFetchKeepsTheLoginOffPlainHTTP(t *testing.T) {
+	e := newEnv(t)
+	var hits atomic.Int32
+	plain := fakeOPDS(t, false, &hits)
+	src := e.addOPDS("https://127.0.0.1:1/opds", map[string]string{"username": "reader", "password": "secret"})
+	// the catalog itself is not there: only where the request goes matters
+	if _, _, err := e.m.Fetch(context.Background(), src.ID, plain.URL+"/b/1/epub"); err == nil || hits.Load() != 0 {
+		t.Fatalf("sent by plain http %d times (%v)", hits.Load(), err)
+	}
+}

@@ -41,7 +41,7 @@ import type { Candidate, DiscoverKind, Release, ReleaseFilesRequest } from '../t
 import { TrackPicker } from './TrackPicker'
 import styles from './FindAndAdd.module.css'
 
-const { Button, ButtonLink, Sheet, Skeleton } = ui
+const { Button, ButtonLink, Sheet, Skeleton, TextCover } = ui
 const imageUrl = core.imageUrl
 
 /** The search page's filter, as «Поиск» hands it to its blocks. */
@@ -431,7 +431,7 @@ function MediaCandidateRow({ c, admin, query }: { c: Candidate; admin: boolean; 
         {poster && !failed ? (
           <img src={poster} alt="" loading="lazy" onError={() => setFailed(true)} />
         ) : (
-          <Icon name={KIND_ICON[c.kind] ?? 'book'} size={28} />
+          <TextCover title={c.title} author={artist} glyph={KIND_ICON[c.kind] ?? 'book'} />
         )}
       </span>
       <div className={styles.info}>

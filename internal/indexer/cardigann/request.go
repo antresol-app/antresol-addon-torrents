@@ -386,9 +386,16 @@ func (r *Runner) solve(ctx context.Context, req *request) (*response, error) {
 	if isBackup(ctx) && r.SolverGate.unsettled(host) {
 		return nil, fmt.Errorf("%w: %w", ErrCloudflare, ErrSolverBusy)
 	}
+	clock, _ := ctx.Value(clockKey{}).(SolverClock)
+	if clock.Waiting != nil {
+		clock.Waiting()
+	}
 	if err := r.SolverGate.acquire(ctx, host); err != nil {
 		// still waiting for its turn when the asker's time ran out
 		return nil, fmt.Errorf("%w: %w: %w", ErrCloudflare, ErrSolverBusy, err)
+	}
+	if clock.Started != nil {
+		clock.Started()
 	}
 	// the slot is ours; the payload is made only now, so it carries the
 	// cookies an earlier solve left while this one waited

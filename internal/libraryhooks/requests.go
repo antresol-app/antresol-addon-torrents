@@ -52,7 +52,7 @@ func (d Deps) requestsSearch(ctx context.Context, _ *addonkit.User, in json.RawM
 	if !requestKinds[q.Kind] || q.Q == "" {
 		return out, nil
 	}
-	cs, err := d.Acquire.DiscoverMedia(ctx, q.Kind, q.Q)
+	cs, err := d.Acquire.DiscoverMedia(acquire.PublicCatalogs(ctx), q.Kind, q.Q)
 	if err != nil {
 		return nil, err
 	}

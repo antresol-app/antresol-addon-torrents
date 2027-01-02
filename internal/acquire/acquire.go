@@ -147,7 +147,8 @@ type MusicBrainz interface {
 // OpenLibrary is the part of *openlibrary.Client the service uses.
 type OpenLibrary interface {
 	SearchQ(ctx context.Context, q string) ([]openlibrary.Doc, error)
-	Search(ctx context.Context, title, author string) ([]openlibrary.Doc, error)
+	WorkCovers(ctx context.Context, keys []string) (map[string]openlibrary.Doc, error)
+	CoverByTitle(ctx context.Context, title, author string) (openlibrary.Doc, bool, error)
 	CoverURL(coverID int) string
 }
 
@@ -201,6 +202,9 @@ type Options struct {
 	// Wikidata: the second book catalog (Russian titles); nil = Open
 	// Library alone.
 	Wikidata Wikidata
+	// Catalogs: the household's book catalogs, searched beside the two
+	// (indexer.Manager); nil = none.
+	Catalogs BookCatalogs
 	Log      *slog.Logger
 	// Finished (optional) hears of each download put into the library or
 	// that could not be (notification letters to admins).

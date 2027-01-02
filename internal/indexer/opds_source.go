@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"github.com/antresol-app/antresol-addon-torrents/internal/corecopy/version"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,14 +120,40 @@ func opdsKind(kind string) bool { return kind == "book" || kind == "comic" }
 // ("EPUB RUS"): its title has neither.
 type directTag = string
 
-// searchOPDS asks the catalog for each query; every entry with a link the
-// scanner of the kind opens becomes one release with the best of them
-// (EPUB > FB2 > MOBI > PDF; CBZ > CBR > CB7), titled "<Автор> — <Название>".
-// tags maps each release link to its directTag.
-func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, queries []string) ([]Result, map[string]directTag, error) {
-	sctx, cancel := context.WithTimeout(ctx, m.searchTimeout)
+// opdsTitles is what an OPDS catalog is asked of a book: its titles. Such a
+// search matches titles alone, so «author title» finds nothing; the author is
+// checked by the score afterwards. Without a work named, the queries as they
+// are.
+func opdsTitles(q SearchRequest, queries []string) []string {
+	if q.Work == "" {
+		return queries
+	}
+	var out []string
+	seen := map[string]bool{}
+	if q.Artist != "" {
+		seen[foldTitle(q.Artist+" "+q.Work)] = true
+	}
+	for _, t := range append([]string{q.Work}, q.AltTitles...) {
+		t = strings.TrimSpace(t)
+		if k := foldTitle(t); k != "" && !seen[k] && len(out) < maxQueries {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// searchOPDS asks the catalog for the titles: the first page of each, then
+// the further ones while the source's time lasts (opdsTimeout). Every entry
+// with a link the scanner of the kind opens becomes one release with the
+// best of them (EPUB > FB2 > MOBI > PDF; CBZ > CBR > CB7), titled
+// "<Автор> — <Название>". tags maps each release link to its directTag.
+// partial hears what was found so far after each page, for a search that
+// goes on without this source.
+func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, queries []string, partial func([]Result, map[string]directTag)) ([]Result, map[string]directTag, error) {
+	sctx, cancel := context.WithTimeout(ctx, m.opdsTimeout)
 	defer cancel()
-	c := opdsClient(s)
+	c := m.opdsSearchClient(s)
 	order := opds.BookFormats
 	if q.Kind == "comic" {
 		order = opds.ComicFormats
@@ -133,20 +161,27 @@ func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, que
 	var results []Result
 	tags := map[string]directTag{}
 	ok := false
-	tmpl, terr := c.Template(sctx)
-	host := ""
-	if u, err := url.Parse(strings.TrimSpace(s.Settings["url"])); err == nil {
-		host = u.Hostname()
+	tmpl, terr := m.opdsTemplate(sctx, s, c)
+	type ask struct {
+		kw   string
+		next *url.URL // nil: the first page
+		page int
 	}
-	catHost := tmpl.Host()
-	if terr == nil {
-		rememberCatalogHost(s, catHost)
+	var todo []ask
+	for _, kw := range opdsTitles(q, queries) {
+		todo = append(todo, ask{kw: kw, page: 1})
 	}
-	for _, kw := range queries {
-		var entries []opds.Entry
+	for len(todo) > 0 {
+		a := todo[0]
+		todo = todo[1:]
+		var page opds.Page
 		err := terr
-		if err == nil {
-			entries, err = c.SearchWith(sctx, tmpl, kw)
+		switch {
+		case err != nil:
+		case a.next == nil:
+			page, err = c.Page(sctx, tmpl, a.kw)
+		default:
+			page, err = c.NextPage(sctx, tmpl, a.next)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -154,18 +189,26 @@ func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, que
 			}
 			if sctx.Err() != nil {
 				err = fmt.Errorf("%w: %w", errSourceTimeout, err)
+			} else if a.next == nil {
+				m.forgetTemplate(s)
 			}
-			m.log.Info("indexer: OPDS search failed", "source", s.Name, "query", kw, "err", cardigann.RedactText(err.Error()))
-			if ok {
-				return results, tags, nil
+			m.log.Info("indexer: OPDS search failed", "source", s.Name, "query", a.kw, "err", cardigann.RedactText(err.Error()))
+			if !ok {
+				m.setStatus(ctx, s.ID, StatusError, humanError(err))
+				return nil, nil, humanize("", err)
 			}
-			m.setStatus(ctx, s.ID, StatusError, humanError(err))
-			return nil, nil, humanize("", err)
+			if sctx.Err() != nil {
+				break
+			}
+			continue // the rest is a bonus
 		}
-		ok = true
-		for _, e := range entries {
+		if !ok {
+			ok = true
+			m.setStatus(ctx, s.ID, StatusOK, "")
+		}
+		for _, e := range page.Entries {
 			l, found := opds.Best(e.Links, order)
-			if _, dup := tags[l.Href]; !found || dup || (!cardigann.HostOnSite([]string{l.Href}, host, false) && !cardigann.HostOnSite([]string{l.Href}, catHost, false)) {
+			if _, dup := tags[l.Href]; !found || dup || !catalogLink(s, l.Href) {
 				continue // Fetch would refuse a link to another site
 			}
 			title := e.Title
@@ -179,8 +222,11 @@ func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, que
 			tags[l.Href] = tag
 			results = append(results, Result{Title: title, Link: l.Href, Details: e.Details, Size: l.Size})
 		}
+		partial(slices.Clone(results), maps.Clone(tags))
+		if page.Next != nil && a.page < opds.MaxPages {
+			todo = append(todo, ask{a.kw, page.Next, a.page + 1})
+		}
 	}
-	m.setStatus(ctx, s.ID, StatusOK, "")
 	return results, tags, nil
 }
 
@@ -269,7 +315,12 @@ func (m *Manager) Fetch(ctx context.Context, sourceID int64, link string) (io.Re
 	}
 	req.Header.Set("User-Agent", version.UserAgent)
 	if user := s.Settings["username"]; user != "" && strings.EqualFold(u.Hostname(), base.Hostname()) {
-		req.SetBasicAuth(user, s.Settings["password"]) // the login goes to the configured host only
+		// the login goes to the configured host only, and not in the clear
+		// when an https catalog names its files by http:
+		if base.Scheme == "https" && req.URL.Scheme == "http" {
+			req.URL.Scheme, req.URL.Host, req.Host = "https", base.Host, base.Host
+		}
+		req.SetBasicAuth(user, s.Settings["password"])
 	}
 	// no https → http downgrade (the login would go in the clear); another
 	// host is allowed (a CDN), the login is dropped there

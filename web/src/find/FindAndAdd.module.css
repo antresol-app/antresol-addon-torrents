@@ -71,6 +71,8 @@
   gap: 0 var(--s-4);
 }
 .poster {
+  /* a drawn cover fills it */
+  position: relative;
   grid-row: span 2;
   flex: none;
   display: grid;

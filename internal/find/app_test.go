@@ -155,6 +155,12 @@ func newAppEnv(t *testing.T) *appEnv {
 		WatchError: func(w http.ResponseWriter, r *http.Request, _ string, err error) {
 			httpx.WriteErr(w, r, http.StatusBadGateway, err.Error())
 		},
+		Cover: func(_ context.Context, key string) ([]byte, string, error) {
+			if key != "k1" {
+				return nil, "", errors.New("no such picture")
+			}
+			return []byte("picture of k1"), "image/png", nil
+		},
 	}
 	mux := http.NewServeMux()
 	RegisterApp(mux, d)

@@ -79,6 +79,9 @@ const renderSearch = (path = '/search', nothing = false) =>
     </MemoryRouter>,
   )
 
+/** The words beside a cover: a drawn cover (ui/TextCover) says the title and the artist once more. */
+const beside = { ignore: '[data-testid="text-cover"] *' }
+
 describe('Поиск', () => {
   beforeEach(() => session.reset())
   afterEach(() => vi.unstubAllGlobals())
@@ -222,8 +225,8 @@ describe('Поиск', () => {
     renderSearch('/search?q=sad but true')
     fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'Что искать' }, { timeout: 3000 })).getByRole('radio', { name: 'Музыка' }))
     const album = (await screen.findByText('Песня: Sad But True', undefined, { timeout: 3000 })).closest('li')!
-    expect(within(album).getAllByText('Metallica')).toHaveLength(2) // the album, then the artist
-    const single = screen.getByText('Royal Blood').closest('li')!
+    expect(within(album).getAllByText('Metallica', beside)).toHaveLength(2) // the album, then the artist
+    const single = screen.getByText('Royal Blood', beside).closest('li')!
     expect(within(single).queryByText(/Песня:/)).not.toBeInTheDocument()
     expect(screen.getAllByText(/Песня:/)).toHaveLength(1)
   })
@@ -251,11 +254,11 @@ describe('Поиск', () => {
     renderSearch('/search?q=metallica')
     fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'Что искать' }, { timeout: 3000 })).getByRole('radio', { name: 'Музыка' }))
     const mine = (await screen.findByRole('heading', { name: 'Альбомы Metallica' }, { timeout: 3000 })).parentElement!
-    expect(within(mine).getByText('Kill ’Em All')).toBeInTheDocument()
+    expect(within(mine).getByText('Kill ’Em All', beside)).toBeInTheDocument()
     expect(within(mine).getByText(/Уже в медиатеке/)).toBeInTheDocument()
-    expect(within(mine).queryByText('Cloutchaser')).not.toBeInTheDocument()
+    expect(within(mine).queryByText('Cloutchaser', beside)).not.toBeInTheDocument()
     const rest = screen.getByRole('heading', { name: 'Другие совпадения' }).parentElement!
-    expect(within(rest).getByText('Cloutchaser')).toBeInTheDocument()
+    expect(within(rest).getByText('Cloutchaser', beside)).toBeInTheDocument()
   })
 
   it('music without an artist match has no group headings', () => {
