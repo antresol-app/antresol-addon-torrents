@@ -143,24 +143,33 @@ func opdsTitles(q SearchRequest, queries []string) []string {
 	return out
 }
 
-// searchOPDS asks the catalog for the titles: the first page of each, then
+// setCatalogStatus is setStatus of a search that may outlive the source as it
+// was: one removed or set up anew meanwhile keeps its own status.
+func (m *Manager) setCatalogStatus(ctx context.Context, s Source, status, msg string) {
+	if cur, err := m.Get(ctx, s.ID); err != nil || templateKey(cur) != templateKey(s) {
+		return
+	}
+	m.setStatus(ctx, s.ID, status, msg)
+}
+
+// readCatalog asks the catalog for the titles: the first page of each, then
 // the further ones while the source's time lasts (opdsTimeout). Every entry
 // with a link the scanner of the kind opens becomes one release with the
 // best of them (EPUB > FB2 > MOBI > PDF; CBZ > CBR > CB7), titled
 // "<Автор> — <Название>". tags maps each release link to its directTag.
-// partial hears what was found so far after each page, for a search that
-// goes on without this source.
-func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, queries []string, partial func([]Result, map[string]directTag)) ([]Result, map[string]directTag, error) {
+// partial hears what was found so far after each page; leave says before each
+// whether to stop there. whole: every title answered and nothing was left.
+func (m *Manager) readCatalog(ctx context.Context, s Source, kind string, titles []string, partial func([]Result, map[string]directTag), leave func(page int) bool) (results []Result, tags map[string]directTag, whole bool, err error) {
 	sctx, cancel := context.WithTimeout(ctx, m.opdsTimeout)
 	defer cancel()
 	c := m.opdsSearchClient(s)
 	order := opds.BookFormats
-	if q.Kind == "comic" {
+	if kind == "comic" {
 		order = opds.ComicFormats
 	}
-	var results []Result
-	tags := map[string]directTag{}
+	tags = map[string]directTag{}
 	ok := false
+	whole = true
 	tmpl, terr := m.opdsTemplate(sctx, s, c)
 	type ask struct {
 		kw   string
@@ -168,35 +177,37 @@ func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, que
 		page int
 	}
 	var todo []ask
-	for _, kw := range opdsTitles(q, queries) {
+	for _, kw := range titles {
 		todo = append(todo, ask{kw: kw, page: 1})
 	}
 	for len(todo) > 0 {
 		a := todo[0]
 		todo = todo[1:]
+		if leave(a.page) {
+			return results, tags, false, nil
+		}
 		var page opds.Page
 		err := terr
 		switch {
 		case err != nil:
 		case a.next == nil:
-			page, err = c.Page(sctx, tmpl, a.kw)
+			page, err = m.firstPage(sctx, s, c, tmpl, a.kw)
 		default:
 			page, err = c.NextPage(sctx, tmpl, a.next)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return results, tags, ctx.Err()
+				return results, tags, false, ctx.Err()
 			}
 			if sctx.Err() != nil {
 				err = fmt.Errorf("%w: %w", errSourceTimeout, err)
-			} else if a.next == nil {
-				m.forgetTemplate(s)
 			}
 			m.log.Info("indexer: OPDS search failed", "source", s.Name, "query", a.kw, "err", cardigann.RedactText(err.Error()))
 			if !ok {
-				m.setStatus(ctx, s.ID, StatusError, humanError(err))
-				return nil, nil, humanize("", err)
+				m.setCatalogStatus(ctx, s, StatusError, humanError(err))
+				return nil, nil, false, humanize("", err)
 			}
+			whole = false
 			if sctx.Err() != nil {
 				break
 			}
@@ -204,7 +215,7 @@ func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, que
 		}
 		if !ok {
 			ok = true
-			m.setStatus(ctx, s.ID, StatusOK, "")
+			m.setCatalogStatus(ctx, s, StatusOK, "")
 		}
 		for _, e := range page.Entries {
 			l, found := opds.Best(e.Links, order)
@@ -227,7 +238,7 @@ func (m *Manager) searchOPDS(ctx context.Context, s Source, q SearchRequest, que
 			todo = append(todo, ask{a.kw, page.Next, a.page + 1})
 		}
 	}
-	return results, tags, nil
+	return results, tags, whole, nil
 }
 
 // scoreDirect rates a direct download as ScoreMedia rates a torrent of the

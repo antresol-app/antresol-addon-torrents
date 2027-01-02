@@ -1,9 +1,7 @@
-## Books: the whole series, with covers
+## Books from a slow catalog
 
-- Searching a book shows the books of its series in reading order, and searching an author shows the author's books. Covers come for nearly all of them; a book without one shows its title and author on the cover.
-- Your OPDS catalogs are asked during the search itself, not only after «Add». A slow catalog's books appear when you search again.
-- In the apps, the last card looks in all your sources for exactly what you typed.
-- A slow source now has up to 45 seconds to answer, and a source behind FlareSolverr no longer loses its time waiting for its turn.
-- A catalog's login is never sent over plain http when its address is https.
+- «Add» on a book in the apps now waits up to 12 seconds for your OPDS catalogs, so their files are in the list beside the torrents. Before, a catalog slower than the trackers was always left out.
+- A catalog that takes longer still finishes in the background, and its books are there when you open the list again.
+- A dropped connection to a catalog is tried once more, for covers too, and a cover is read from the catalog once.
 
 Needs Antresol 0.8.126 or newer.

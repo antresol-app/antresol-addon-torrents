@@ -39,6 +39,9 @@ const (
 	// catalog at a time.
 	coverTimeout = 15 * time.Second
 	coversAtOnce = 2
+	// pictureBytes of pictures are kept in memory: each app that shows a
+	// book asks for its picture, and a catalog at times refuses one.
+	pictureBytes = 24 << 20
 )
 
 // ErrNoCover: no such picture, or the catalog did not give one.
@@ -61,8 +64,16 @@ type opdsState struct {
 	templates               map[string]cachedTemplate
 	books                   map[string]*bookFlight
 	latest                  map[int64]string // source -> its newest question
+	answers                 map[string]*catalogAnswer
+	newest                  map[int64]*catalogAnswer // source -> its newest release question
+	reading                 map[int64]chan struct{}  // one release question at a time
+	pages                   map[string]*titlePage
 	covers                  map[string]catalogCover
 	coverKeys               []string // oldest first
+	// pictures read lately, pictureBytes of them at most
+	seen      map[string]picture
+	seenKeys  []string // oldest first
+	seenBytes int
 }
 
 type cachedTemplate struct {
@@ -76,6 +87,11 @@ type bookFlight struct {
 	books   []CatalogBook
 	at      time.Time // when answered
 	waiters int
+}
+
+type picture struct {
+	data  []byte
+	ctype string
 }
 
 type catalogCover struct {
@@ -272,6 +288,49 @@ func (m *Manager) fetchBooks(s Source, q, key string, f *bookFlight) {
 	f.books, f.at = books, m.now()
 }
 
+// titlePage is the first page a catalog gave for a title; its channel (of
+// size 1) is held while the catalog is asked.
+type titlePage struct {
+	asking chan struct{}
+	page   opds.Page
+	at     time.Time // zero: none yet; at is guarded by asking
+}
+
+// firstPage is the first page of the titles q, asked once in booksTTL: the
+// search of an app shows the books, and the step of a card it opens looks for
+// the same title again.
+func (m *Manager) firstPage(ctx context.Context, s Source, c *opds.Client, t opds.Template, q string) (opds.Page, error) {
+	key := templateKey(s) + "\x00" + foldTitle(q)
+	m.opds.mu.Lock()
+	p, ok := m.opds.pages[key]
+	if !ok {
+		if m.opds.pages == nil || len(m.opds.pages) >= booksKept {
+			m.opds.pages = map[string]*titlePage{} // those in use go on by their own pointer
+		}
+		p = &titlePage{asking: make(chan struct{}, 1)}
+		m.opds.pages[key] = p
+	}
+	m.opds.mu.Unlock()
+	select {
+	case p.asking <- struct{}{}:
+		defer func() { <-p.asking }()
+	case <-ctx.Done():
+		return opds.Page{}, ctx.Err()
+	}
+	if !p.at.IsZero() && m.now().Sub(p.at) < booksTTL && !IsBackground(ctx) {
+		return p.page, nil
+	}
+	page, err := c.Page(ctx, t, q)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.forgetTemplate(s)
+		}
+		return page, err
+	}
+	p.page, p.at = page, m.now()
+	return page, nil
+}
+
 // catalogPage is the books of one page of q's results that a release search
 // would offer (a link in a format the library opens, on the catalog's site).
 func (m *Manager) catalogPage(ctx context.Context, s Source, q string) ([]CatalogBook, error) {
@@ -280,9 +339,8 @@ func (m *Manager) catalogPage(ctx context.Context, s Source, q string) ([]Catalo
 	if err != nil {
 		return nil, err
 	}
-	p, err := c.Page(ctx, t, q)
+	p, err := m.firstPage(ctx, s, c, t, q)
 	if err != nil {
-		m.forgetTemplate(s)
 		return nil, err
 	}
 	var out []CatalogBook
@@ -324,9 +382,8 @@ func (m *Manager) keepCover(source int64, link string) string {
 // coverTypes are the pictures passed on (no SVG: it can hold scripts).
 var coverTypes = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
 
-// CatalogCover reads the picture of key from its catalog, with the client a
-// source's downloads use (no home network unless the admin allowed it), on
-// the catalog's login. Only a picture of at most coverBytes is returned.
+// CatalogCover is the picture of key, as read lately or from its catalog now.
+// A failed connection is tried once more.
 func (m *Manager) CatalogCover(ctx context.Context, key string) ([]byte, string, error) {
 	m.opds.mu.Lock()
 	cv, ok := m.opds.covers[key]
@@ -338,9 +395,8 @@ func (m *Manager) CatalogCover(ctx context.Context, key string) ([]byte, string,
 	if err != nil || !s.Enabled || !isOPDS(s) || !catalogLink(s, cv.url) {
 		return nil, "", ErrNoCover
 	}
-	base, err := url.Parse(strings.TrimSpace(s.Settings["url"]))
-	if err != nil {
-		return nil, "", ErrNoCover
+	if p, ok := m.picture(key); ok {
+		return p.data, p.ctype, nil
 	}
 	turn := m.channelOf(&m.opds.pictures, s.ID, coversAtOnce)
 	select {
@@ -349,9 +405,54 @@ func (m *Manager) CatalogCover(ctx context.Context, key string) ([]byte, string,
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
+	if p, ok := m.picture(key); ok {
+		return p.data, p.ctype, nil // read while this one waited its turn
+	}
+	data, ctype, err := m.readCover(ctx, s, cv.url)
+	var broken *url.Error
+	if (errors.As(err, &broken) || errors.Is(err, io.ErrUnexpectedEOF)) && ctx.Err() == nil {
+		data, ctype, err = m.readCover(ctx, s, cv.url)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	m.opds.mu.Lock()
+	defer m.opds.mu.Unlock()
+	if _, ok := m.opds.seen[key]; !ok {
+		if m.opds.seen == nil {
+			m.opds.seen = map[string]picture{}
+		}
+		m.opds.seen[key] = picture{data, ctype}
+		m.opds.seenKeys = append(m.opds.seenKeys, key)
+		m.opds.seenBytes += len(data)
+		for m.opds.seenBytes > pictureBytes {
+			old := m.opds.seenKeys[0]
+			m.opds.seenKeys = m.opds.seenKeys[1:]
+			m.opds.seenBytes -= len(m.opds.seen[old].data)
+			delete(m.opds.seen, old)
+		}
+	}
+	return data, ctype, nil
+}
+
+func (m *Manager) picture(key string) (picture, bool) {
+	m.opds.mu.Lock()
+	defer m.opds.mu.Unlock()
+	p, ok := m.opds.seen[key]
+	return p, ok
+}
+
+// readCover reads a picture of catalog s with the client a source's downloads
+// use (no home network unless the admin allowed it), on the catalog's login.
+// Only a picture of at most coverBytes is returned.
+func (m *Manager) readCover(ctx context.Context, s Source, link string) ([]byte, string, error) {
+	base, err := url.Parse(strings.TrimSpace(s.Settings["url"]))
+	if err != nil {
+		return nil, "", ErrNoCover
+	}
 	ctx, cancel := context.WithTimeout(ctx, coverTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cv.url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
 		return nil, "", ErrNoCover
 	}

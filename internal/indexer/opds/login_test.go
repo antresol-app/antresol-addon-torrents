@@ -35,3 +35,30 @@ func TestLoginStaysOffPlainHTTP(t *testing.T) {
 		t.Fatalf("%v %+v, %d by plain http", err, got, plainHits.Load())
 	}
 }
+
+// A connection that breaks is tried once more; an answer, even a bad one, is
+// not asked for again.
+func TestBrokenConnectionIsTriedAgain(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			c, _, _ := w.(http.Hijacker).Hijack()
+			c.Close()
+			return
+		}
+		if r.URL.Path == "/bad" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fmt.Fprint(w, `<feed xmlns="http://www.w3.org/2005/Atom"><title>c</title></feed>`)
+	}))
+	defer srv.Close()
+	c := &Client{URL: srv.URL + "/opds", HTTP: NewHTTPClient(true)}
+	if err := c.Test(context.Background()); err != nil || hits.Load() != 2 {
+		t.Fatalf("%v after %d requests", err, hits.Load())
+	}
+	c.URL = srv.URL + "/bad"
+	if err := c.Test(context.Background()); err == nil || hits.Load() != 3 {
+		t.Fatalf("%v after %d requests", err, hits.Load())
+	}
+}

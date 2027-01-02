@@ -264,6 +264,11 @@ const (
 	// solverSearchTimeout: the most a source that waits for FlareSolverr
 	// gets in a search a person watches (see solverTime).
 	solverSearchTimeout = 45 * time.Second
+	// catalogPatience: a settling search of books or comics gives the
+	// household's OPDS catalogs this long to say something, also when the
+	// trackers have a usable release: a catalog is slower, and has the book
+	// itself.
+	catalogPatience = 12 * time.Second
 )
 
 // found is one source's answer to a search (done: it answered).
@@ -411,12 +416,33 @@ func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, 
 			usableOnce.Do(func() { close(usable) })
 		}
 	}
+	catalogs := make(chan struct{}) // closed when each OPDS catalog has said something, or failed
+	silent := 0                     // those that have not (mu)
+	for _, s := range sources {
+		if isOPDS(s) {
+			silent++
+		}
+	}
+	if silent == 0 {
+		close(catalogs)
+	}
+	spoke := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if silent--; silent == 0 {
+			close(catalogs)
+		}
+	}
 	partial := make([]*found, len(sources)) // of the sources still at it
 	var wg sync.WaitGroup
 	for i, s := range sources {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			var once sync.Once
+			if isOPDS(s) {
+				defer once.Do(spoke)
+			}
 			f := m.searchOne(srcCtx, s, backup, q, queries, func(p found) {
 				p.stands = stands[s.ID]
 				mu.Lock()
@@ -425,6 +451,7 @@ func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, 
 				}
 				mu.Unlock()
 				heard(p)
+				once.Do(spoke) // only a catalog answers in parts
 			})
 			f.stands = stands[s.ID]
 			mu.Lock()
@@ -444,7 +471,7 @@ func (m *Manager) Search(ctx context.Context, q SearchRequest) (SearchResponse, 
 	if hurried {
 		patience = m.patience
 	}
-	if (settling || hurried) && m.await(ctx, &wg, usable, answered, settle, patience) {
+	if (settling || hurried) && m.await(ctx, &wg, usable, answered, catalogs, settle, patience) {
 		mu.Lock()
 		settled = true
 		final = slices.Clone(out)
@@ -515,9 +542,10 @@ func (m *Manager) searchOne(ctx context.Context, s Source, backup map[int64]Sour
 // true: it goes on with some still pending (the caller drops them), false:
 // every source answered (or ctx ended). A settling search (usable, closed at
 // the first usable release) goes on grace after that, or limit after it
-// began. One with patience goes on once that has passed and any source has
-// answered.
-func (m *Manager) await(ctx context.Context, wg *sync.WaitGroup, usable, answered <-chan struct{}, o settleOpts, patience time.Duration) bool {
+// began, but gives the OPDS catalogs (catalogs, closed once each has said
+// something) catalogPatience from its beginning. One with patience goes on
+// once that has passed and any source has answered.
+func (m *Manager) await(ctx context.Context, wg *sync.WaitGroup, usable, answered, catalogs <-chan struct{}, o settleOpts, patience time.Duration) bool {
 	began := time.Now()
 	done := make(chan struct{})
 	go func() {
@@ -530,7 +558,9 @@ func (m *Manager) await(ctx context.Context, wg *sync.WaitGroup, usable, answere
 		defer t.Stop()
 		late = t.C
 	}
-	var enough <-chan struct{} // answered, once the patience has passed
+	var enough <-chan struct{}        // answered, once the patience has passed
+	var tired <-chan time.Time        // the catalogs are waited for until then
+	var heardCatalogs <-chan struct{} // catalogs, while they are waited for
 	for {
 		select {
 		case <-done:
@@ -550,7 +580,16 @@ func (m *Manager) await(ctx context.Context, wg *sync.WaitGroup, usable, answere
 			enough = answered
 			continue
 		case <-grace:
+			grace = nil
 		case <-enough:
+		case <-heardCatalogs:
+		case <-tired:
+		}
+		if wait := m.catalogPatience - time.Since(began); tired == nil && wait > 0 && !isClosed(catalogs) {
+			t := time.NewTimer(wait)
+			defer t.Stop()
+			tired, heardCatalogs = t.C, catalogs
+			continue
 		}
 		select {
 		case <-done:
@@ -558,6 +597,15 @@ func (m *Manager) await(ctx context.Context, wg *sync.WaitGroup, usable, answere
 		default:
 			return true
 		}
+	}
+}
+
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
 	}
 }
 

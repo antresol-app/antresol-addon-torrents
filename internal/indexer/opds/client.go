@@ -177,7 +177,8 @@ func (t Template) Host() string {
 
 // get fetches one document of at most maxFeedBytes and returns it with its
 // final URL (relative links resolve against it). It waits for the Gate, and
-// asks a second time when the first answer does not come (Hang).
+// asks a second time when the first answer does not come (Hang) or its
+// connection fails; what the catalog did answer is final.
 func (c *Client) get(ctx context.Context, st *site, u *url.URL) ([]byte, *url.URL, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, nil, ErrBadURL
@@ -202,7 +203,8 @@ func (c *Client) get(ctx context.Context, st *site, u *url.URL) ([]byte, *url.UR
 		body, final, err := c.fetch(actx, st, u)
 		hung := errors.Is(actx.Err(), context.DeadlineExceeded)
 		cancel()
-		if err != nil && hung && ctx.Err() == nil && attempt == 1 {
+		var said *Error
+		if err != nil && (hung || !errors.As(err, &said)) && ctx.Err() == nil && attempt == 1 {
 			continue
 		}
 		return body, final, err

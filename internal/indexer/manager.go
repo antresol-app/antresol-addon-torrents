@@ -137,10 +137,12 @@ type Manager struct {
 	// the search of one, patience how long a person's search that is not
 	// streamed waits for the last sources, solverTimeout the most a source
 	// gets that waits for FlareSolverr in a streamed one
-	opds          opdsState
-	opdsTimeout   time.Duration
-	patience      time.Duration
-	solverTimeout time.Duration
+	opds        opdsState
+	opdsTimeout time.Duration
+	patience    time.Duration
+	// catalogPatience: what a settling search gives the OPDS catalogs
+	catalogPatience time.Duration
+	solverTimeout   time.Duration
 }
 
 // A runner keeps the login session of a source between searches.
@@ -158,7 +160,7 @@ func NewManager(db *sql.DB, cat *Catalog, o Options) *Manager {
 		searchTimeout: o.SearchTimeout, testTimeout: o.TestTimeout, log: o.Logger, onStatus: o.OnStatus,
 		studios: o.Studios, flakyBudget: FlakyBudget, gate: cardigann.NewSolverGate(),
 		now: time.Now, runners: map[int64]*cachedRunner{}, directHTTP: opdsHTTP,
-		opdsTimeout: opdsTimeout, patience: searchPatience, solverTimeout: solverSearchTimeout,
+		opdsTimeout: opdsTimeout, patience: searchPatience, catalogPatience: catalogPatience, solverTimeout: solverSearchTimeout,
 	}
 	if m.searchTimeout <= 0 {
 		m.searchTimeout = 20 * time.Second
